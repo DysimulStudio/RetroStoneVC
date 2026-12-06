@@ -190,7 +190,7 @@ static void parsers(void)
     CHECK(remote_parse_in(big, REMOTE_FILE_MAX + 1, 2, L, REMOTE_LINES_MAX, &bad) < 0 && bad == 0);
 }
 
-/* ---- the hostile table (the note's section 6, HG-903's list): head ------------------------------------------------- */
+/* ---- the hostile table (remote.h's rules): head -------------------------------------------------------------------- */
 static const char *const head_bad[] = {
     "",                                                                         /* empty */
     "v 1\n",                                                                    /* not six lines */
