@@ -47,7 +47,7 @@ IAP_ANDROID := apps/common/$(if $(filter 1,$(shell sed -n 's/^IAP=//p' $(CONF)))
 AI_SRC := $(D)/src/ai.c $(D)/src/bots.c
 SRC    := $(D)/src/shell.c $(D)/src/pages.c $(D)/src/stats.c $(D)/src/save.c $(D)/src/sound.c $(D)/src/art.c $(wildcard $(D)/src/card*.c) \
           $(AI_SRC) $(D)/src/ai_worker.c $(D)/src/text.c $(TEXT) $(ART) $(ED) $(GAME_SRC) $(IAP_SRC) \
-          $(D)/src/arcade.c $(if $(DEMO),$(D)/tests/levels_demo.c)
+          $(D)/src/arcade.c $(D)/src/remote.c $(if $(DEMO),$(D)/tests/levels_demo.c)
 HDR    := $(wildcard $(D)/src/*.h $(D)/src/games/*.h) apps/common/iap.h
 CFLAGS := -O2 -std=c11 -Wall -Wextra -I$(D)/src -Iapps/common -Isdk/third_party/stb
 # the Arcade tab (the RetroStone app: its .conf's ARCADE=<the Arcade's .conf>, apps/android/app-full.conf): every game
@@ -83,9 +83,10 @@ $(ED): FORCE
 	@python3 $(D)/tools/gen_edition.py --conf $(CONF) --out $(GEN)
 .PHONY: FORCE
 FORCE:
-# a game's tests: tests/<id>_test.c (its rules) and tests/ai_<id>_test.c (its bot); the AI kit's always
+# a game's tests: tests/<id>_test.c (its rules) and tests/ai_<id>_test.c (its bot); the AI kit's and the remote
+# seat's always
 TESTS  := $(if $(filter all,$(GAMES)),$(wildcard $(D)/tests/*_test.c),\
-              $(D)/tests/ai_kit_test.c \
+              $(D)/tests/ai_kit_test.c $(D)/tests/remote_test.c \
               $(foreach g,$(GAMES),$(wildcard $(D)/tests/$(g)_test.c $(D)/tests/ai_$(g)_test.c)))
 
 SDL2_MINGW ?= build/deps/SDL2-2.32.10/x86_64-w64-mingw32
@@ -114,6 +115,11 @@ $(B)/host/%_test: $(D)/tests/%_test.c $(HDR) $(wildcard $(D)/src/games/*_rules.c
 $(B)/host/ai_kit_test: $(D)/tests/ai_kit_test.c $(AI_SRC) $(HDR)
 	@mkdir -p $(@D)
 	gcc $(CFLAGS) -o $@ $< $(AI_SRC) -lm
+
+# the remote seat's test (src/remote.c: no SDL, no game's rules)
+$(B)/host/remote_test: $(D)/tests/remote_test.c $(D)/src/remote.c $(HDR)
+	@mkdir -p $(@D)
+	gcc $(CFLAGS) -o $@ $< $(D)/src/remote.c
 
 # a game's bot test: tests/ai_<id>_test.c (self-play, headless) with the kit, the rules and the bot
 # (src/games/<id>_rules.c, <id>_bot.c; a bot built on other files: BOT_NEEDS_<id> := those files). Its stem is
