@@ -6,6 +6,9 @@
  *
  *   retrostoneboard [--save DIR]      the app (a window; full screen on Android); its settings and progress kept in
  *                                     the device's folder for apps (SDL_GetPrefPath), or in DIR
+ *   retrostoneboard [--save DIR] --remote M
+ *                                     one game, a seat of it played on another device through the folder M's files
+ *                                     (remote.h): opened at once, its moves so far played; back leaves the app
  *   retrostoneboard --shot out.bmp [--size 720x1280] [--game chess] [--variant 0] [--moves "e2e4 e7e5"]
  *                   [--taps "0.5,0.9 0.5,0.7"] [--drag "0.1,0.9 0.5,0.5"] [--hold "0.5,0.5 800"]
  *                   [--slide "0.1,0.9 0.1,0.5 0.5,0.5"] [--flip] [--f2f]
@@ -38,6 +41,7 @@
 #include "games/chess.h"
 #include "iap.h"
 #include "pages.h"
+#include "remote.h"
 #include "stats.h"
 #include "text.h"
 #ifdef __IPHONEOS__
@@ -94,13 +98,13 @@ static unsigned botmask;
 static int is_bot(int p) { return p >= 0 && p < MAX_PLAYERS && (botmask >> p & 1); }
 
 /* who plays a seat: a person at this device, the device's bot, or (later, play between devices:
- * docs/multiplayer-ready.md) a player elsewhere whose moves come in the game's notation. Nothing makes a remote seat
- * yet (remotemask stays 0). What only a person here gets (the input, the view and the cover, face to face, the pass
+ * docs/multiplayer-ready.md) a player elsewhere whose moves come in the game's notation. Only --remote DIR makes one
+ * (remote.h; else none). What only a person here gets (the input, the view and the cover, face to face, the pass
  * button, undo back to their move) asks seat_is_local_person(); a seat whose move comes from elsewhere than this
  * device's input (a bot's worker; the network) asks seat_waits_for_move(): the input is held meanwhile. is_bot()
  * stays for what is a bot's own (its thinking, its level). A seat out of range is nobody's: taken as a person's. */
 enum { SEAT_PERSON, SEAT_BOT, SEAT_REMOTE };
-static unsigned remotemask;                     /* the remote seats in the game on the screen (none yet) */
+static unsigned remotemask;                     /* the remote seats in the game on the screen (--remote DIR) */
 static int seat_kind(int p)
 {
     if (p < 0 || p >= MAX_PLAYERS) return SEAT_PERSON;
@@ -3492,6 +3496,106 @@ static void notes_check(void)
         jr_u8(r, (unsigned)k);
         for (int j = 0; j < k; j++) jr_u8(r, (uint8_t)m[j]);
     }
+}
+
+/* ---- a seat played on another device (--remote DIR: remote.h) -------------------------------------------------------
+ * One game of two, opened from DIR/head before the first frame (no menu, no picker), every move of DIR/in played
+ * there too, the seat played here at the bottom, the other seat's input held (remotemask: its moves come from in).
+ * A move from in is checked by its round trip: played on its seat's turn, the count one more, history() giving the
+ * same text back. Refused: nothing of it stays, "broken <n>" ends DIR/out (n: its number; 0 before the first frame)
+ * and nothing more is played. */
+static int remote_dir = -1;                     /* the folder, open (-1: no --remote) */
+static int remote_here;                         /* the seat played here */
+static int remote_count;                        /* the lines of in read (remote_lines) */
+static long remote_in_size;                     /* in's size when it was read (0: never) */
+static unsigned char remote_by[REMOTE_LINES_MAX];   /* the seat that played each move */
+static remote_line remote_lines[REMOTE_LINES_MAX];
+static char remote_buf[REMOTE_FILE_MAX + 1];
+static void open_game(int i, int fresh_variant);
+static int find_game(const char *id);
+static void after_input(void);
+
+/* the match refused at move n (0: before the first frame): out's last line */
+static void remote_broken(int n)
+{
+    char s[32];
+    snprintf(s, sizeof s, "broken %d", n < REMOTE_LINES_MAX ? n : REMOTE_LINES_MAX);
+    remote_append(remote_dir, "out", s);
+}
+
+/* in read again when its size changed (it only grows; none yet: empty): its lines, those of the moves played the
+ * same as before, by seat and by text; 0, or the number of the move refused */
+static int remote_load(void)
+{
+    const game *g = games[cur];
+    int n = g->history(-1, NULL, 0), bad = 0;
+    long size = remote_size(remote_dir, "in");
+    if (size == -1) size = 0;
+    if (size == remote_in_size) return 0;
+    long got = size < remote_in_size ? -2 : remote_read(remote_dir, "in", remote_buf, sizeof remote_buf);
+    if (got < remote_in_size) return n + 1;     /* (shrunk, gone, a link, past its cap: the file as a whole) */
+    int k = remote_parse_in(remote_buf, (size_t)got, ui.players, remote_lines, REMOTE_LINES_MAX, &bad);
+    if (k < 0) return bad > 0 ? bad : n + 1;
+    if (k < remote_count) return k + 1;         /* (a line gone) */
+    char m[NOTE_CAP];
+    for (int i = 0; i < k && i < n; i++) {
+        nt_move(g, i, m);
+        if (remote_lines[i].seat != remote_by[i] || strcmp(remote_lines[i].move, m)) return i + 1;
+    }
+    remote_in_size = got;
+    remote_count = k;
+    return 0;
+}
+
+/* a line of in played (shown: as a bot's move slides; else at once) and checked by its round trip; 0: refused, what
+ * it played taken back */
+static int remote_play(const remote_line *l, int shown)
+{
+    const game *g = games[cur];
+    int before = g->history(-1, NULL, 0);
+    if (before < 0 || before >= REMOTE_LINES_MAX || l->n != before + 1 || g->status() != GS_PLAY ||
+        g->turn() != l->seat) return 0;
+    int ok = shown && cbot && cbot->play ? cbot->play(l->move) : g->script(l->move);
+    int after = g->history(-1, NULL, 0);
+    char m[NOTE_CAP];
+    if (ok && after == before + 1) {
+        nt_move(g, before, m);
+        if (!strcmp(m, l->move)) {
+            remote_by[before] = (unsigned char)l->seat;
+            return 1;
+        }
+    }
+    for (int k = after - before; k > 0 && g->undo && g->undo(); k--) {}
+    return 0;
+}
+
+/* --remote DIR: the game of head opened, every line of in played; 0: refused ("broken 0" in out, nothing played) */
+static int remote_open(const char *path)
+{
+    char b[REMOTE_HEAD_MAX + 1];
+    remote_head h = {0};
+    remote_dir = remote_dir_open(path);
+    long n = remote_dir < 0 ? -1 : remote_read(remote_dir, "head", b, sizeof b);
+    int g = n >= 0 && remote_parse_head(b, (size_t)n, &h) ? find_game(h.game) : -1;
+    /* out: none yet (each launch begins it); the game built here, with its variant, its seats, its notation */
+    if (g < 0 || remote_size(remote_dir, "out") != -1 || locked(g) || h.variant >= games[g]->variants ||
+        players_of(g) != h.seats || !games[g]->history || !games[g]->script) {
+        remote_broken(0);
+        return 0;
+    }
+    remote_here = h.here;
+    remotemask = ((1u << h.seats) - 1) & ~(1u << h.here);
+    seed_random(h.seed);                        /* (the same start as the other device's: Chess960's) */
+    open_game(g, h.variant);
+    int bad = cur != g || screen != SCR_GAME || remote_load();
+    for (int i = 0; !bad && i < remote_count; i++) bad = !remote_play(&remote_lines[i], 0);
+    if (bad) {
+        remote_broken(0);
+        return 0;
+    }
+    after_input();
+    need_frame = 1;
+    return 1;
 }
 
 /* ---- the bots at play (bots.h's integration plan) -----------------------------------------------------------------
@@ -7296,6 +7400,10 @@ int main(int argc, char **argv)
     pages_init();                               /* the theme, the screen kept on, the stats */
     screen = SCR_MENU;
     worker_start();                             /* the menu's pictures: a thread of their own */
+    const char *remote = NULL;                  /* --remote DIR: one game, a seat of it played on another device */
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--remote")) remote = i + 1 < argc ? argv[i + 1] : "";
+    if (remote && !remote_open(remote)) quit = 1;   /* (refused: nothing played, the app leaves) */
     while (!quit) {
         SDL_Event e;
         int busy = need_frame || armed;
