@@ -142,6 +142,13 @@ static int script(const char *s)
     return 1;
 }
 
+/* the moves since the start in the variant's notation, every landing square (dgb_write): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) dgb_write(G.variant, &G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (draughts_bot.c) ------------------------------------------------------------------------------------ */
 const dgame *draughts_live(void) { return &G; }
 
@@ -502,6 +509,6 @@ static const game draughts_game = {
     .id = "draughts", .order = 20, .variants = DR_VARIANTS,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(draughts_game)
