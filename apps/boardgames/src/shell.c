@@ -3507,6 +3507,8 @@ static void notes_check(void)
 static int remote_dir = -1;                     /* the folder, open (-1: no --remote) */
 static int remote_here;                         /* the seat played here */
 static int remote_count;                        /* the lines of in read (remote_lines) */
+static int remote_sent;                         /* the moves accounted for: played from in, or written to out */
+static int remote_stop;                         /* broken, or the end written: nothing more played, nor sent */
 static long remote_in_size;                     /* in's size when it was read (0: never) */
 static unsigned char remote_by[REMOTE_LINES_MAX];   /* the seat that played each move */
 static remote_line remote_lines[REMOTE_LINES_MAX];
@@ -3521,6 +3523,7 @@ static void remote_broken(int n)
     char s[32];
     snprintf(s, sizeof s, "broken %d", n < REMOTE_LINES_MAX ? n : REMOTE_LINES_MAX);
     remote_append(remote_dir, "out", s);
+    remote_stop = 1;                            /* (the person here held too: bot_holds) */
 }
 
 /* in read again when its size changed (it only grows; none yet: empty): its lines, those of the moves played the
@@ -3593,9 +3596,71 @@ static int remote_open(const char *path)
         remote_broken(0);
         return 0;
     }
+    remote_sent = remote_count;
     after_input();
     need_frame = 1;
     return 1;
+}
+
+/* the moves made here since the last look, each to out ("<n> <seat> <move>", synced); 0: refused (broken) */
+static int remote_flush(void)
+{
+    const game *g = games[cur];
+    int n = g->history(-1, NULL, 0);
+    char m[NOTE_CAP], s[REMOTE_LINE_MAX + 1];
+    if (n < remote_sent) {                      /* (a move taken back) */
+        remote_broken(n + 1);
+        return 0;
+    }
+    for (; remote_sent < n; remote_sent++) {
+        int k = remote_sent;
+        nt_move(g, k, m);
+        snprintf(s, sizeof s, "%d %d %s", k + 1, remote_here, m);
+        if (k >= REMOTE_LINES_MAX || k % ui.players != remote_here || !remote_move_ok(m, strlen(m)) ||
+            !remote_append(remote_dir, "out", s)) {
+            remote_broken(k + 1);
+            return 0;
+        }
+        remote_by[k] = (unsigned char)remote_here;
+    }
+    return 1;
+}
+
+/* each pass of the loop (beside bot_step): the moves made here sent; in read again, its next line played once nothing
+ * moves and the rules are shut (its seat's turn: never this device's seat, never after the end) */
+static void remote_step(void)
+{
+    if (remote_dir < 0 || remote_stop || cur < 0 || screen != SCR_GAME || !remote_flush()) return;
+    const game *g = games[cur];
+    int n = g->history(-1, NULL, 0), bad = remote_load();
+    if (bad) {
+        remote_broken(bad);
+        return;
+    }
+    if (remote_count <= n) return;
+    if (g->status() != GS_PLAY || remote_lines[n].seat == remote_here) {
+        remote_broken(n + 1);
+        return;
+    }
+    if (help.open || (g->busy && g->busy())) return;
+    if (!remote_play(&remote_lines[n], 1)) {
+        remote_broken(n + 1);
+        return;
+    }
+    remote_sent = n + 1;
+    after_input();
+    need_frame = 1;
+}
+
+/* the end, to out (synced) before it is counted (draw_game; back or home before its card): "end <0|1|draw>" */
+static void remote_end(void)
+{
+    if (remote_dir < 0 || remote_stop || cur < 0 || !remote_flush()) return;
+    int st = games[cur]->status();
+    const char *e = st == GS_WIN0 ? "end 0" : st == GS_WIN1 ? "end 1" : st == GS_DRAW ? "end draw" : NULL;
+    if (st == GS_PLAY) return;
+    if (!e || !remote_append(remote_dir, "out", e)) remote_broken(remote_sent);
+    remote_stop = 1;
 }
 
 /* ---- the bots at play (bots.h's integration plan) -----------------------------------------------------------------
@@ -3645,7 +3710,7 @@ static void bot_stop(void)
 static int bot_holds(void)
 {
     if (!elsewhere() || cur < 0 || screen != SCR_GAME || realtime() || games[cur]->status() != GS_PLAY) return 0;
-    return seat_waits_for_move(bot_actor()) || bot_thinking() || BT.held;
+    return seat_waits_for_move(bot_actor()) || bot_thinking() || BT.held || remote_stop;
 }
 
 /* the seat's bot could not move: the people play that seat for the rest of the game */
@@ -3781,6 +3846,7 @@ static void finished_unseen(void)
  * its end first counted, as any game's left */
 static void remote_leave(void)
 {
+    remote_end();
     finished_unseen();
     quit = 1;
 }
@@ -4578,6 +4644,7 @@ static void draw_game(void)
             if (!end_seen) {
                 end_seen = now ? now : 1;
                 snd_play(SND_END);
+                remote_end();                   /* (a seat played elsewhere: the end written first) */
                 game_finished();
             }
             if (!instant && now - end_seen < END_PAUSE) ui_animate();
@@ -7507,6 +7574,7 @@ int main(int argc, char **argv)
             } while (SDL_PollEvent(&e));
         }
         bot_step();                             /* a bot's turn: it starts, or its move is played */
+        remote_step();                          /* a seat played elsewhere: its move played, one made here sent */
         int w, h;
         SDL_GetRendererOutputSize(ui.r, &w, &h);
 #ifdef __IPHONEOS__
