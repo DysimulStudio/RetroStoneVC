@@ -1,7 +1,8 @@
 /*
  * A seat played on another device: the folder's parsers and files (src/remote.c). The shapes of head and in, each
  * refused case by itself, every byte outside the shared set at every place, the caps and one past them, the files
- * never read or written through a link. No SDL, no game.
+ * never read or written through a link. Then draughts' notation, as a move from in is checked: two capture routes
+ * to one square written apart, each read back to itself (the rules and their writer; no SDL, no screen).
  * MIT licence (LICENSE-MIT).
  */
 #define _POSIX_C_SOURCE 200809L                 /* mkdtemp, symlink, mkfifo, ftruncate */
@@ -12,7 +13,21 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "bots.h"
+#include "games/draughts.h"
 #include "remote.h"
+
+/* draughts_bot.c's two links to the screen (draughts.c): none here */
+const dgame *draughts_live(void)
+{
+    static dgame g;
+    return &g;
+}
+int draughts_show(const char *move)
+{
+    (void)move;
+    return 0;
+}
 
 static int checks, failed;
 
@@ -615,6 +630,83 @@ static void files(void)
     rmdir(base);
 }
 
+/* ---- draughts: two routes to one square (history() writes a move by dgb_write(); script() and draughts_show() read
+ * it by dr_parse()) ------------------------------------------------------------------------------------------------- */
+static dmove DM[DR_MAX_MOVES];
+
+/* the square at x, y in the variant's notation, after s */
+static void sq_at(int v, int x, int y, char *s)
+{
+    int q = y * dr_size(v) + x, k = (int)strlen(s), num = dr_number(v, q);
+    if (num > 0) sprintf(s + k, "%s%d", k ? " " : "", num);
+    else sprintf(s + k, "%s%c%d", k ? " " : "", 'a' + x, y + 1);
+}
+
+/* the legal moves of the position that share their start and their end square with another: each pair written apart,
+ * each text a move's shape, read back whole to its own move, written again the same; the start-and-end form read to
+ * one of them (the lenient form the shell's round trip refuses: never either text). The pairs, or -1: one failed. */
+static int routes(int v, const char *mine, const char *theirs, int *nlegal)
+{
+    dpos p;
+    if (!dr_setup(&p, v, 0, mine, theirs)) return -1;
+    int n = dr_legal(&p, v, DM), pairs = 0;
+    *nlegal = n;
+    char a[BOT_MOVE_CAP], b[BOT_MOVE_CAP], c[BOT_MOVE_CAP], s[BOT_MOVE_CAP];
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++) {
+            const dmove *x = &DM[i], *y = &DM[j];
+            if (x->from != y->from || x->path[x->n - 1] != y->path[y->n - 1]) continue;
+            pairs++;
+            dgb_write(v, x, a, sizeof a);
+            dgb_write(v, y, b, sizeof b);
+            if (!strcmp(a, b)) return -1;
+            const char *t[2] = {a, b};
+            int at[2] = {i, j};
+            for (int k = 0; k < 2; k++) {
+                int used = -1, r = dr_parse(DM, n, v, t[k], &used);
+                if (!remote_move_ok(t[k], strlen(t[k])) || r != at[k] || used != (int)strlen(t[k])) return -1;
+                dgb_write(v, &DM[r], c, sizeof c);
+                if (strcmp(c, t[k])) return -1;
+            }
+            /* "from<sep>end": taken by the reader, never the text written */
+            size_t f = strcspn(a, "-x:");
+            snprintf(s, sizeof s, "%.*s%c%s", (int)f, a, a[f], strrchr(a, a[f]) + 1);
+            int used = -1, r = dr_parse(DM, n, v, s, &used);
+            if (r != i && r != j) return -1;
+            if (!strcmp(s, a) || !strcmp(s, b)) return -1;
+        }
+    return pairs;
+}
+
+static void draughts_routes(void)
+{
+    char mine[64], theirs[64];
+    int n;
+    /* English: a man on (2, 0) takes forward only, two men by either side of a square of four, landing on (2, 4) */
+    mine[0] = theirs[0] = 0;
+    sq_at(DR_ENGLISH, 2, 0, mine);
+    sq_at(DR_ENGLISH, 1, 1, theirs), sq_at(DR_ENGLISH, 3, 1, theirs);
+    sq_at(DR_ENGLISH, 1, 3, theirs), sq_at(DR_ENGLISH, 3, 3, theirs);
+    int r = routes(DR_ENGLISH, mine, theirs, &n);
+    printf("draughts English: '%s' against '%s': %d legal, %d pairs to one square\n", mine, theirs, n, r);
+    CHECK(n == 2 && r == 1);
+    /* international and Russian: the same square of four, taken backwards too: round it either way, back to the start */
+    mine[0] = theirs[0] = 0;
+    sq_at(DR_INTERNATIONAL, 2, 0, mine);
+    sq_at(DR_INTERNATIONAL, 1, 1, theirs), sq_at(DR_INTERNATIONAL, 3, 1, theirs);
+    sq_at(DR_INTERNATIONAL, 1, 3, theirs), sq_at(DR_INTERNATIONAL, 3, 3, theirs);
+    r = routes(DR_INTERNATIONAL, mine, theirs, &n);
+    printf("draughts international: '%s' against '%s': %d legal, %d pairs to one square\n", mine, theirs, n, r);
+    CHECK(n == 2 && r == 1);
+    mine[0] = theirs[0] = 0;
+    sq_at(DR_RUSSIAN, 2, 0, mine);
+    sq_at(DR_RUSSIAN, 1, 1, theirs), sq_at(DR_RUSSIAN, 3, 1, theirs);
+    sq_at(DR_RUSSIAN, 1, 3, theirs), sq_at(DR_RUSSIAN, 3, 3, theirs);
+    r = routes(DR_RUSSIAN, mine, theirs, &n);
+    printf("draughts Russian: '%s' against '%s': %d legal, %d pairs to one square\n", mine, theirs, n, r);
+    CHECK(n == 2 && r == 1);
+}
+
 int main(void)
 {
     parsers();
@@ -622,6 +714,7 @@ int main(void)
     in_table();
     shapes();
     files();
+    draughts_routes();
     printf("remote: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

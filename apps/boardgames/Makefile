@@ -116,10 +116,11 @@ $(B)/host/ai_kit_test: $(D)/tests/ai_kit_test.c $(AI_SRC) $(HDR)
 	@mkdir -p $(@D)
 	gcc $(CFLAGS) -o $@ $< $(AI_SRC) -lm
 
-# the remote seat's test (src/remote.c: no SDL, no game's rules)
-$(B)/host/remote_test: $(D)/tests/remote_test.c $(D)/src/remote.c $(HDR)
+# the remote seat's test (src/remote.c; draughts' rules and notation writer for its round trip: no SDL)
+REMOTE_TEST_SRC := $(D)/src/remote.c $(AI_SRC) $(D)/src/games/draughts_rules.c $(D)/src/games/draughts_bot.c
+$(B)/host/remote_test: $(D)/tests/remote_test.c $(REMOTE_TEST_SRC) $(HDR)
 	@mkdir -p $(@D)
-	gcc $(CFLAGS) -o $@ $< $(D)/src/remote.c
+	gcc $(CFLAGS) -o $@ $< $(REMOTE_TEST_SRC) -lm
 
 # a game's bot test: tests/ai_<id>_test.c (self-play, headless) with the kit, the rules and the bot
 # (src/games/<id>_rules.c, <id>_bot.c; a bot built on other files: BOT_NEEDS_<id> := those files). Its stem is
