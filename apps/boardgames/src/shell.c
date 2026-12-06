@@ -1262,6 +1262,7 @@ static int has_bot(int g);
 #define SAVE_GAME (5 + MAX_PLAYERS)
 static void remember_game(int g)
 {
+    if (remotemask) return;                     /* (a seat played elsewhere: not this device's choice to keep) */
     char k[96];
     game_key(g, k, sizeof k);
     int v = chosen[g] ? variant[g] + 1 : 0;
@@ -2985,7 +2986,7 @@ static void bots_update(void)
 {
     cbot = bot_of(cur);
     botmask = 0;
-    if (cbot && bot_plays(cur, variant[cur]))
+    if (cbot && !remotemask && bot_plays(cur, variant[cur]))   /* (a seat played elsewhere: no bot here) */
         for (int p = 0; p < ui.players; p++)
             if (seat_lv[cur][p] && !(bot_off[cur] >> p & 1)) botmask |= 1u << p;
     bot_seats_set(botmask);
@@ -3211,6 +3212,7 @@ static void jr_key(int g, int k, char *s, size_t n) { snprintf(s, n, "shell/run/
 /* the record kept in the store (the game on), or taken out of it (over, or none) */
 static void jr_keep(int g)
 {
+    if (remotemask) return;                     /* (a seat played elsewhere: none kept, the one kept left whole) */
     struct jrec *r = &J[g];
     char k[96];
     int on = JR_ON && r->ok && started[g] && games[g]->status() == GS_PLAY;
@@ -3336,7 +3338,7 @@ static struct jrec *jr_move(int type, int seat, const char *move)
 /* a new game of the open one begins its record (its start: start_rng[cur], variant v) */
 static void jr_begin(int v, int card)
 {
-    if (!JR_ON || jr_quiet) return;
+    if (!JR_ON || jr_quiet || remotemask) return;
     struct jrec *r = &J[cur];
     r->n = 0;
     r->ok = 1;
@@ -3625,6 +3627,7 @@ static void bot_step(void)
 static int undo_human(void)
 {
     const game *g = games[cur];
+    if (remotemask) return 0;                   /* (a seat played elsewhere: a move made is not taken back) */
     bot_stop();
     if (!g->undo) return 0;                     /* (a game without undo) */
     struct jrec *jr = jr_event(EV_UNDO);
@@ -3668,6 +3671,14 @@ static void game_finished(void)
 static void finished_unseen(void)
 {
     if (cur >= 0 && started[cur] && games[cur]->status() != GS_PLAY) game_finished();
+}
+
+/* a game with a seat played elsewhere, left (back, home): the app leaves too (no picker, no menu: no other game);
+ * its end first counted, as any game's left */
+static void remote_leave(void)
+{
+    finished_unseen();
+    quit = 1;
 }
 
 /* a new game of the open one: start(v), given a fresh random state (kept), or the one it was given last (same: a
@@ -3745,6 +3756,7 @@ static void open_game(int i, int fresh_variant)
  * play button, or the menu's card, picks it up) */
 static void game_back(void)
 {
+    if (remotemask) { remote_leave(); return; }
     bot_stop();
     finished_unseen();
     jr_away(1);                                 /* (its record: the game off the screen) */
@@ -3758,6 +3770,7 @@ static int resumable(void) { return cur >= 0 && started[cur] && games[cur]->stat
 
 static void go_home(void)
 {
+    if (remotemask) { remote_leave(); return; }
     bot_stop();                                 /* a bot thinking: it starts again when the game is opened again */
     finished_unseen();
     jr_away(1);
@@ -3781,6 +3794,7 @@ static void restart(int same)
 
 static void new_game(void)
 {
+    if (remotemask) return;                     /* (a seat played elsewhere: a new game is theirs to agree too) */
     armed = 0;
     bot_stop();
     if (needs_picker(cur)) {
