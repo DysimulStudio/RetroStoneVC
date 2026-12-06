@@ -3627,18 +3627,20 @@ static int remote_flush(void)
 }
 
 /* each pass of the loop (beside bot_step): the moves made here sent; in read again, its next line played once nothing
- * moves and the rules are shut (its seat's turn: never this device's seat, never after the end) */
+ * moves and the rules are shut (its seat's turn: never this device's seat); after the end, in is not read again (the
+ * end stands: remote_end writes it) */
 static void remote_step(void)
 {
     if (remote_dir < 0 || remote_stop || cur < 0 || screen != SCR_GAME || !remote_flush()) return;
     const game *g = games[cur];
+    if (g->status() != GS_PLAY) return;
     int n = g->history(-1, NULL, 0), bad = remote_load();
     if (bad) {
         remote_broken(bad);
         return;
     }
     if (remote_count <= n) return;
-    if (g->status() != GS_PLAY || remote_lines[n].seat == remote_here) {
+    if (remote_lines[n].seat == remote_here) {
         remote_broken(n + 1);
         return;
     }
