@@ -137,3 +137,20 @@ int hex_script(hexgame *g, const char *s)
     }
     return 1;
 }
+
+int hex_move_text(int n, int move, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 5 || n < 1 || n > HEX_MAX || (move != HEX_SWAP && (move < 0 || move >= n * n))) return 0;
+    if (move == HEX_SWAP) {
+        memcpy(out, "swap", 5);
+        return 4;
+    }
+    int r = move / n + 1, k = 0;
+    out[k++] = (char)('a' + move % n);
+    if (r >= 10) out[k++] = (char)('0' + r / 10);
+    out[k++] = (char)('0' + r % 10);
+    out[k] = 0;
+    return k;
+}

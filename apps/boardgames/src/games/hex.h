@@ -43,6 +43,9 @@ int hex_undo(hexgame *g);                       /* 0: nothing to undo */
 int hex_chain(const hexgame *g, int *cells);    /* the winner's shortest chain from side to side; its length, 0: none */
 int hex_cell(int n, const char *s, int *len);   /* "c4": the cell, "swap": HEX_SWAP, else HEX_NONE; len: its length */
 int hex_script(hexgame *g, const char *s);      /* plays "a1 b3 swap ..."; 0: a bad or illegal move */
+/* move (a cell of an n x n board, or HEX_SWAP) in that notation, the row with no leading zero ("c4", "swap"): its
+ * length; 0 (and "" when cap > 0): not a move, or cap < 5 */
+int hex_move_text(int n, int move, char *out, int cap);
 
 /* the bot (hex_bot.c, bots.h), and what the screen (hex.c) gives it; a headless test defines those two */
 const hexgame *hex_live(void);                  /* the game on the screen, read-only: the bot copies it at entry */

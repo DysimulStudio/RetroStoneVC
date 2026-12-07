@@ -71,6 +71,104 @@ static void winding(int mirrored, int stop_before_last)
     }
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (hex.c: hex_move_text of that move) writes the same text back. The shell's two readers: script()
+ * (hex.c: hex_script) and hex_show() (the bot's play: in play), copied from hex.c (SDL there). The text is read from
+ * a block of 16 zeroed bytes, as the shell holds a move in its line. */
+static int read_show(hexgame *g, const char *move)
+{
+    int len, m = hex_cell(g->n, move, &len);
+    if (g->winner >= 0 || m == HEX_NONE || move[len]) return 0;
+    if (m == HEX_SWAP ? !hex_can_swap(g) : !hex_legal(g, m)) return 0;
+    return m == HEX_SWAP ? hex_swap(g) : hex_play(g, m);
+}
+
+/* s read on g (show: by hex_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(hexgame *g, int show, const char *s, int *played)
+{
+    char b[16] = {0}, m[8] = "";
+    if (strlen(s) >= sizeof b) return *played = 0, 0;
+    memcpy(b, s, strlen(s));
+    int before = g->nmoves, ok = show ? read_show(g, b) : hex_script(g, b);
+    *played = g->nmoves - before;
+    if (ok && *played == 1) hex_move_text(g->n, g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const hexgame *a, const hexgame *b)
+{
+    return a->n == b->n && a->nmoves == b->nmoves && a->winner == b->winner &&
+           !memcmp(a->cell, b->cell, sizeof a->cell) &&
+           !memcmp(a->move, b->move, (size_t)a->nmoves * sizeof a->move[0]);
+}
+
+/* g's move (a cell or HEX_SWAP) by its text, read by both readers on copies of g: exactly that move, taken; then
+ * taken back by undo, g again */
+static int trips_to(const hexgame *g, int move)
+{
+    char t[8];
+    hexgame want = *g;
+    if (!(move == HEX_SWAP ? hex_swap(&want) : hex_play(&want, move))) return 0;
+    if (hex_move_text(g->n, move, t, sizeof t) < 2) return 0;
+    for (int show = 0; show < 2; show++) {
+        hexgame got = *g;
+        int played, ok = trip(&got, show, t, &played);
+        if (!ok || !same(&got, &want) || got.move[g->nmoves] != move) return 0;
+        while (played-- > 0) hex_undo(&got);
+        if (!same(&got, g)) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game on n x n: ebony swaps at move 2, then the cell (7 * moves + 3) mod the empty cells' count, to its
+ * winner; at every position every empty cell's text, and the swap's at move 2, read back by both readers to exactly
+ * that move, and the swap refused at every other move. The moves checked, or -1 */
+static int round_trips(int n, int *positions)
+{
+    int checked = 0, played;
+    hex_new(&G, n);
+    *positions = 0;
+    while (G.winner < 0 && G.nmoves <= n * n) {
+        int empty[HEX_CELLS], k = 0, swap = hex_can_swap(&G);
+        (*positions)++;
+        for (int c = 0; c < n * n; c++) {
+            if (!hex_legal(&G, c)) continue;
+            empty[k++] = c;
+            if (!trips_to(&G, c)) return -1;
+            checked += 2;
+        }
+        if (swap && !trips_to(&G, HEX_SWAP)) return -1;
+        if (!swap) {
+            hexgame a = G, b = G;
+            if (trip(&a, 0, "swap", &played) || played || trip(&b, 1, "swap", &played) || played) return -1;
+        }
+        checked += 2 * swap;
+        if (swap) hex_swap(&G);
+        else if (!k || !hex_play(&G, empty[(7u * (unsigned)G.nmoves + 3u) % (unsigned)k])) return -1;
+    }
+    return G.winner >= 0 ? checked : -1;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on n x n after the moves pre:
+ * 1 when it is so, script() played at least `least` moves of it, hex_show() at least `shown`, and the game is as
+ * before once they are taken back */
+static int refused(int n, const char *pre, const char *s, int least, int shown)
+{
+    hexgame start;
+    int all = 1;
+    hex_new(&start, n);
+    if (!hex_script(&start, pre)) return 0;
+    for (int show = 0; show < 2; show++) {
+        hexgame g = start;
+        int played;
+        all &= !trip(&g, show, s, &played) && played >= (show ? shown : least);
+        while (played-- > 0) hex_undo(&g);
+        all &= same(&g, &start);
+    }
+    return all;
+}
+
 int main(void)
 {
     /* notation: columns from the left, rows from the top */
@@ -155,6 +253,59 @@ int main(void)
         }
         CHECK(G.winner >= 0 && chain_ok() >= n);
     }
+
+    /* the notation: a cell's column and row (no leading zero), the swap "swap"; none off the board or with no room */
+    {
+        char t[8] = "x";
+        CHECK(hex_move_text(7, 0, t, sizeof t) == 2 && !strcmp(t, "a1"));
+        CHECK(hex_move_text(7, 2 + 3 * 7, t, sizeof t) == 2 && !strcmp(t, "c4"));
+        CHECK(hex_move_text(7, 48, t, sizeof t) == 2 && !strcmp(t, "g7"));
+        CHECK(hex_move_text(9, 80, t, sizeof t) == 2 && !strcmp(t, "i9"));
+        CHECK(hex_move_text(11, 120, t, 5) == 3 && !strcmp(t, "k11"));
+        CHECK(hex_move_text(11, 9 * 11, t, sizeof t) == 3 && !strcmp(t, "a10"));
+        CHECK(hex_move_text(7, HEX_SWAP, t, 5) == 4 && !strcmp(t, "swap"));
+        CHECK(hex_move_text(7, 49, t, sizeof t) == 0 && !t[0]);
+        CHECK(hex_move_text(7, -3, t, sizeof t) == 0 && !t[0]);
+        CHECK(hex_move_text(7, HEX_NONE, t, sizeof t) == 0 && !t[0]);
+        CHECK(hex_move_text(12, 0, t, sizeof t) == 0 && !t[0] && hex_move_text(0, 0, t, sizeof t) == 0);
+        t[0] = 'x';
+        CHECK(hex_move_text(7, 0, t, 4) == 0 && !t[0] && hex_move_text(7, 0, NULL, 8) == 0);
+    }
+
+    /* the round trip over every legal move of every position of a fixed game, on each board (variants 0 to 2) */
+    for (int v = 0; v < 3; v++) {
+        int n = v == 0 ? 7 : v == 1 ? 9 : 11, positions, moves = round_trips(n, &positions);
+        printf("hex %d x %d round trip: %d positions, %d moves read back\n", n, n, positions, moves);
+        CHECK(moves > 0 && positions > n);
+    }
+
+    /* the swap: taken as move 2 by both readers; refused as move 1 and as move 3, nothing played */
+    {
+        hexgame g;
+        int played;
+        for (int show = 0; show < 2; show++) {
+            hex_new(&g, 7);
+            CHECK(!trip(&g, show, "swap", &played) && played == 0 && g.nmoves == 0);
+            CHECK(hex_script(&g, "c4") && trip(&g, show, "swap", &played) && played == 1 && g.move[1] == HEX_SWAP);
+            CHECK(g.cell[3 + 2 * 7] == HEX_EBONY && g.cell[2 + 3 * 7] == HEX_EMPTY && hex_turn(&g) == 0);
+            CHECK(hex_script(&g, "a1") && !trip(&g, show, "swap", &played) && played == 0 && g.nmoves == 3);
+        }
+    }
+
+    /* the readers' lenient forms: both take leading zeros in the row ("c04", "c004": at most three digits read);
+     * script() also plays a move before failing on what follows it, two moves with no space between, and spaces
+     * around a move. None round-trips. A cell off the board, and the forms no reader takes, are refused outright. */
+    CHECK(refused(7, "", "c04", 1, 1) && refused(7, "", "c004", 1, 1) && refused(11, "", "a011", 1, 1));
+    CHECK(refused(11, "", "k011", 1, 1) && refused(9, "", "e05", 1, 1));
+    CHECK(refused(7, "", "c4x", 1, 0) && refused(7, "", "c4-", 1, 0) && refused(7, "", "c4d5", 2, 0));
+    CHECK(refused(7, "", "c4swap", 2, 0) && refused(7, "c4", "swapa1", 2, 0) && refused(7, "c4", "swapzz", 1, 0));
+    CHECK(refused(7, "", "c4 ", 1, 0) && refused(7, "", " c4", 1, 0) && refused(7, "c4", "swap ", 1, 0));
+    CHECK(refused(7, "", "h1", 0, 0) && refused(7, "", "a8", 0, 0) && refused(7, "", "a10", 0, 0));
+    CHECK(refused(7, "", "g8", 0, 0) && refused(7, "", "a0", 0, 0) && refused(9, "", "j1", 0, 0));
+    CHECK(refused(9, "", "a10", 0, 0) && refused(11, "", "l1", 0, 0) && refused(11, "", "a12", 0, 0));
+    CHECK(refused(7, "", "a0004", 0, 0) && refused(7, "", "C4", 0, 0) && refused(7, "", "4c", 0, 0));
+    CHECK(refused(7, "", "swa", 0, 0) && refused(7, "", "SWAP", 0, 0) && refused(7, "", "c", 0, 0));
+    CHECK(refused(7, "c4", "c4", 0, 0) && refused(7, "", "", 0, 0));
 
     printf("hex: %d checks, %d failed\n", checks, fails);
     return fails != 0;

@@ -112,6 +112,13 @@ static int script(const char *s)
     return hex_script(&G, s);
 }
 
+/* the moves since the start in that notation, a cell or "swap" each (hex_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.nmoves) hex_move_text(G.n, G.move[i], move, cap);
+    return G.nmoves;
+}
+
 /* ---- the geometry ------------------------------------------------------------------------------------------------ */
 /* how far the rhombus and its strips reach from the middle cell (in cells), across (*ex) and down (*ey), turned by
  * `tilt` degrees */
@@ -522,6 +529,6 @@ static const game hex_game = {
     .id = "hex", .order = 100, .variants = 3,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .script = script, .busy = busy, .fill = 1,
+    .script = script, .busy = busy, .fill = 1, .history = history,
 };
 REGISTER_GAME(hex_game)
