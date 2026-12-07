@@ -184,6 +184,24 @@ int jn_parse(const jmove *legal, int n, const char *s)
     return -1;
 }
 
+int jn_move_text(jmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 5) return 0;
+    if (m.from == JN_PASS && m.to == JN_PASS) {
+        memcpy(out, "pass", 5);
+        return 4;
+    }
+    if (m.from >= JN_PTS || m.to >= JN_PTS) return 0;
+    out[0] = (char)('a' + JN_X(m.from));
+    out[1] = (char)('0' + JN_Y(m.from));
+    out[2] = (char)('a' + JN_X(m.to));
+    out[3] = (char)('0' + JN_Y(m.to));
+    out[4] = 0;
+    return 4;
+}
+
 int jn_setup(jpos *p, int side, const char *pieces0, const char *pieces1)
 {
     static const char LETTERS[] = " KAEHRCP";

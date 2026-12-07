@@ -52,6 +52,9 @@ int  jn_facing(const jpos *p);                  /* the generals on one file, not
 int  jn_point(const char *s);                   /* "e1" -> its point; -1: not a point */
 /* the move written in s ("e3f3"): its index in legal, -1 if none */
 int  jn_parse(const jmove *legal, int n, const char *s);
+/* m written in that notation ("e3f3", "pass" for the pass): its length; 0 (and "" when cap > 0): not a move, or
+ * cap < 5 */
+int  jn_move_text(jmove m, char *out, int cap);
 /* a position from lists of pieces, a letter and a point: K general, A guard, E elephant, H horse, R chariot,
  * C cannon, P soldier: jn_setup(&p, 0, "Ke1 Rh7", "Ke8 Pc3"); 0: a bad list */
 int  jn_setup(jpos *p, int side, const char *pieces0, const char *pieces1);

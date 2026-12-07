@@ -108,6 +108,13 @@ static int script(const char *s)
     return 1;
 }
 
+/* the moves since the start in that notation, two points or "pass" each (jn_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) jn_move_text(G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (janggi_bot.c) -------------------------------------------------------------------------------------- */
 const jgame *janggi_live(void) { return &G; }
 
@@ -372,6 +379,6 @@ static const game janggi_game = {
     .id = "janggi", .order = 180, .variants = 1, .fill = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .can_pass = can_pass, .pass = pass, .script = script, .busy = busy,
+    .bar = bar, .can_pass = can_pass, .pass = pass, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(janggi_game)

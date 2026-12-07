@@ -63,6 +63,122 @@ static int game(const char *moves)
     return 1;
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (janggi.c: jn_move_text of that move) writes the same text back. The shell's two readers, copied
+ * from janggi.c (SDL there): script() (a game's moves at its start) and janggi_show() (the bot's play: in play); the
+ * pass: can_pass(), the game on and its player not in check. */
+static const jmove PASS = {JN_PASS, JN_PASS, 0};
+
+static int can_pass(const jgame *g) { return jn_status(g) == JN_PLAY && jn_can_pass(jn_pos(g)); }
+
+static int read_script(jgame *g, const char *s)
+{
+    while (*s) {
+        if (*s == ' ') { s++; continue; }
+        if (!strncmp(s, "pass", 4)) {
+            if (!can_pass(g)) return 0;
+            jn_play(g, PASS);
+            s += 4;
+            continue;
+        }
+        jmove m[JN_MAX_MOVES];
+        int k = jn_parse(m, jn_legal(jn_pos(g), m), s);
+        if (k < 0) return 0;
+        jn_play(g, m[k]);
+        s += 4;
+    }
+    return 1;
+}
+
+static int read_show(jgame *g, const char *move)
+{
+    if (!move || jn_status(g) != JN_PLAY) return 0;
+    if (!strcmp(move, "pass")) {
+        if (!can_pass(g)) return 0;
+        jn_play(g, PASS);
+        return 1;
+    }
+    jmove m[JN_MAX_MOVES];
+    int k = strlen(move) == 4 ? jn_parse(m, jn_legal(jn_pos(g), m), move) : -1;
+    if (k < 0) return 0;
+    jn_play(g, m[k]);
+    return 1;
+}
+
+/* s read on g (show: by janggi_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(jgame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, ok = show ? read_show(g, s) : read_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (ok && *played == 1) jn_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const jpos *a, const jpos *b)
+{
+    return !memcmp(a->sq, b->sq, sizeof a->sq) && a->side == b->side && a->quiet == b->quiet;
+}
+
+/* g's move m (or the pass) by its text, read by both readers: exactly that move, taken, and taken back after */
+static int trips_to(jgame *g, jmove m)
+{
+    char t[8];
+    jpos want = *jn_pos(g);
+    jn_make(&want, m);
+    if (jn_move_text(m, t, sizeof t) != 4) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, ok = trip(g, show, t, &played);
+        jmove got = g->move[before];
+        int good = ok && got.from == m.from && got.to == m.to && got.cap == m.cap && same(jn_pos(g), &want);
+        while (played-- > 0) jn_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game from the start, move (7 * ply + 3) mod the legal count and the pass (the last one, when it may be
+ * played), to its end or `plies`; at every position every legal move's text and the pass's (when it may be played)
+ * read back by both readers to exactly that move, and the pass refused in check. The moves checked, or -1 */
+static int round_trips(int plies, int *positions, int *passes)
+{
+    int checked = 0;
+    jn_new(&G);
+    *positions = *passes = 0;
+    while (G.ply < plies && jn_status(&G) == JN_PLAY) {
+        jmove m[JN_MAX_MOVES];
+        int n = jn_legal(jn_pos(&G), m), pass = jn_can_pass(jn_pos(&G)), played;
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2)
+            if (!trips_to(&G, m[i])) return -1;
+        if (pass && !trips_to(&G, PASS)) return -1;
+        if (!pass && (trip(&G, 0, "pass", &played) || played || trip(&G, 1, "pass", &played) || played)) return -1;
+        checked += 2 * pass;
+        int k = (int)((7u * (unsigned)G.ply + 3u) % (unsigned)(n + pass));
+        *passes += k == n;
+        jn_play(&G, k == n ? PASS : m[k]);
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read from the start by both: 1 when it is
+ * so, script() played at least `least` moves of it, and the game is back at the start once they are taken back */
+static int refused(const char *s, int least)
+{
+    jpos start;
+    int all = 1;
+    jn_start(&start);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        jn_new(&G);
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) jn_undo(&G);
+        all &= G.ply == 0 && same(jn_pos(&G), &start);
+    }
+    return all;
+}
+
 int main(void)
 {
     /* the start: the generals in their palaces' middles, Cho's 31 first moves (the cannons have no screen yet) */
@@ -190,6 +306,56 @@ int main(void)
     CHECK(jn_status(&G) == JN_PLAY);
     CHECK(game("pass pass pass") && jn_status(&G) == JN_PLAY);
     CHECK(game("pass pass pass pass") && jn_status(&G) == JN_REPETITION);
+
+    /* the notation: a move's two points, the pass "pass"; none for a point off the board or no room */
+    {
+        char t[8] = "x";
+        CHECK(jn_move_text((jmove){(uint8_t)jn_point("e3"), (uint8_t)jn_point("f3"), 0}, t, sizeof t) == 4 &&
+              !strcmp(t, "e3f3"));
+        CHECK(jn_move_text((jmove){(uint8_t)jn_point("a0"), (uint8_t)jn_point("i9"), 0}, t, 5) == 4 &&
+              !strcmp(t, "a0i9"));
+        CHECK(jn_move_text(PASS, t, 5) == 4 && !strcmp(t, "pass"));
+        CHECK(jn_move_text((jmove){JN_PTS, 0, 0}, t, sizeof t) == 0 && !t[0]);
+        CHECK(jn_move_text((jmove){JN_PASS, 0, 0}, t, sizeof t) == 0 && !t[0]);
+        CHECK(jn_move_text((jmove){0, JN_PASS, 0}, t, sizeof t) == 0 && !t[0]);
+        t[0] = 'x';
+        CHECK(jn_move_text(PASS, t, 4) == 0 && !t[0] && jn_move_text((jmove){0, 1, 0}, NULL, 8) == 0);
+    }
+
+    /* the round trip over every legal move and the pass of every position of a fixed game */
+    {
+        int positions, passes, moves = round_trips(400, &positions, &passes);
+        printf("janggi round trip: %d positions, %d moves read back, %d passes played\n", positions, moves, passes);
+        CHECK(moves > 0 && positions > 20 && passes > 0);
+    }
+
+    /* the pass: taken while not in check (no legal move but the pass too); refused in check, by both readers */
+    {
+        int played;
+        jn_new(&G);
+        CHECK(trip(&G, 0, "pass", &played) && played == 1 && trip(&G, 1, "pass", &played) && played == 1);
+        CHECK(G.ply == 2 && G.move[0].from == JN_PASS && G.move[1].from == JN_PASS);
+        jn_new(&G);
+        jn_setup(&G.pos[0], 0, "Ke1 Rh0", "Kf8 Re5");          /* Cho in check */
+        CHECK(jn_in_check(jn_pos(&G), 0) && jn_status(&G) == JN_PLAY);
+        CHECK(!trip(&G, 0, "pass", &played) && played == 0 && !trip(&G, 1, "pass", &played) && played == 0);
+        CHECK(trip(&G, 1, "e1d1", &played) && played == 1 && G.ply == 1);   /* an answer to the check is taken */
+        jn_new(&G);
+        jn_setup(&G.pos[0], 1, "Kd0 Rb8 Rh8 Pd8 Pf8", "Ke9");   /* Han: no move but the pass */
+        CHECK(trip(&G, 1, "pass", &played) && played == 1 && jn_undo(&G) && trip(&G, 0, "pass", &played));
+        jn_new(&G);
+        jn_setup(&G.pos[0], 1, "Kd0 Ra9 Rb8", "Ke9");            /* mated: the game over, no pass */
+        CHECK(jn_status(&G) == JN_MATE && !trip(&G, 0, "pass", &played) && played == 0);
+        CHECK(!trip(&G, 1, "pass", &played) && played == 0);
+    }
+
+    /* the readers' lenient forms: script() plays a move or a pass before failing on what follows it, reads two moves
+     * with no space between, and leaves spaces around a move; janggi_show() takes "pass" or four characters only.
+     * None round-trips. */
+    CHECK(refused("e3f3zz", 1) && refused("e3f3-", 1) && refused("passzz", 1) && refused("pass-", 1));
+    CHECK(refused("e3f3pass", 2) && refused("passc6d6", 2) && refused("passpass", 2) && refused("e3f3c6d6", 2));
+    CHECK(refused("e3f3 ", 1) && refused(" e3f3", 1) && refused("pass ", 1) && refused(" pass", 1));
+    CHECK(refused("e3-f3", 0) && refused("PASS", 0) && refused("pas", 0) && refused("E3F3", 0) && refused("", 0));
 
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails != 0;
