@@ -173,6 +173,19 @@ int xq_parse(const xmove *legal, int n, const char *s)
     return -1;
 }
 
+int xq_move_text(xmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 5 || m.from >= XQ_PTS || m.to >= XQ_PTS) return 0;
+    out[0] = (char)('a' + XQ_X(m.from));
+    out[1] = (char)('0' + XQ_Y(m.from));
+    out[2] = (char)('a' + XQ_X(m.to));
+    out[3] = (char)('0' + XQ_Y(m.to));
+    out[4] = 0;
+    return 4;
+}
+
 int xq_setup(xpos *p, int side, const char *pieces0, const char *pieces1)
 {
     static const char LETTERS[] = " KAEHRCP";

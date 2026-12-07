@@ -44,6 +44,8 @@ int  xq_in_check(const xpos *p, int player);    /* its general attacked, or faci
 int  xq_point(const char *s);                   /* "e0" -> its point; -1: not a point */
 /* the move written in s ("h2e2"): its index in legal, -1 if none */
 int  xq_parse(const xmove *legal, int n, const char *s);
+/* m written in that notation ("h2e2"): its length; 0 (and "" when cap > 0): not a move, or cap < 5 */
+int  xq_move_text(xmove m, char *out, int cap);
 /* a position from lists of pieces, a letter and a point: K general, A advisor, E elephant, H horse, R chariot,
  * C cannon, P soldier: xq_setup(&p, 0, "Ke0 Rh7", "Ke9 Pc3"); 0: a bad list */
 int  xq_setup(xpos *p, int side, const char *pieces0, const char *pieces1);

@@ -70,6 +70,95 @@ static int game(const char *moves)
     return 1;
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (xiangqi.c: xq_move_text of that move) writes the same text back. The shell's two readers, copied
+ * from xiangqi.c (SDL there): script() (a game's moves at its start) and xiangqi_show() (the bot's play: in play). */
+static int read_script(xgame *g, const char *s)
+{
+    while (*s) {
+        if (*s == ' ') { s++; continue; }
+        xmove m[XQ_MAX_MOVES];
+        int k = xq_parse(m, xq_legal(xq_pos(g), m), s);
+        if (k < 0) return 0;
+        xq_play(g, m[k]);
+        s += 4;
+    }
+    return 1;
+}
+
+static int read_show(xgame *g, const char *move)
+{
+    xmove m[XQ_MAX_MOVES];
+    int k = move && xq_status(g) == XQ_PLAY && strlen(move) == 4 ? xq_parse(m, xq_legal(xq_pos(g), m), move) : -1;
+    if (k < 0) return 0;
+    xq_play(g, m[k]);
+    return 1;
+}
+
+/* s read on g (show: by xiangqi_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(xgame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, ok = show ? read_show(g, s) : read_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (ok && *played == 1) xq_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const xpos *a, const xpos *b)
+{
+    return !memcmp(a->sq, b->sq, sizeof a->sq) && a->side == b->side && a->quiet == b->quiet;
+}
+
+/* a fixed game from the start, move (7 * ply + 3) mod the legal count, to its end or `plies`; at every position, every
+ * legal move's text read by both readers plays exactly that move and is taken. The moves checked, or -1: one failed */
+static int round_trips(int plies, int *positions)
+{
+    int checked = 0;
+    xq_new(&G);
+    *positions = 0;
+    while (G.ply < plies && xq_status(&G) == XQ_PLAY) {
+        xmove m[XQ_MAX_MOVES];
+        int n = xq_legal(xq_pos(&G), m);
+        (*positions)++;
+        for (int i = 0; i < n; i++) {
+            char t[8];
+            xpos want = *xq_pos(&G);
+            xq_make(&want, m[i]);
+            if (xq_move_text(m[i], t, sizeof t) != 4 || xq_parse(m, n, t) != i) return -1;
+            for (int show = 0; show < 2; show++) {
+                int before = G.ply, played, ok = trip(&G, show, t, &played);
+                xmove got = G.move[before];
+                int good = ok && got.from == m[i].from && got.to == m[i].to && got.cap == m[i].cap &&
+                           same(xq_pos(&G), &want);
+                while (played-- > 0) xq_undo(&G);
+                if (!good || G.ply != before) return -1;
+                checked++;
+            }
+        }
+        xq_play(&G, m[(7u * (unsigned)G.ply + 3u) % (unsigned)n]);
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read from the start by both: 1 when it is
+ * so, script() played at least `least` moves of it, and the game is back at the start once they are taken back */
+static int refused(const char *s, int least)
+{
+    xpos start;
+    int all = 1;
+    xq_start(&start);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        xq_new(&G);
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) xq_undo(&G);
+        all &= G.ply == 0 && same(xq_pos(&G), &start);
+    }
+    return all;
+}
+
 int main(void)
 {
     /* the start: 44, 1920, 79666 positions after 1, 2, 3 moves */
@@ -199,6 +288,38 @@ int main(void)
         int n = xq_legal(xq_pos(&G), m);
         xq_play(&G, m[xq_parse(m, n, "h0g2")]);
         CHECK(xq_status(&G) == XQ_QUIET);
+    }
+
+    /* the notation: a move's two points; none for a point off the board or no room */
+    {
+        char t[8] = "x";
+        CHECK(xq_move_text((xmove){(uint8_t)xq_point("h2"), (uint8_t)xq_point("e2"), 0}, t, sizeof t) == 4 &&
+              !strcmp(t, "h2e2"));
+        CHECK(xq_move_text((xmove){(uint8_t)xq_point("a0"), (uint8_t)xq_point("i9"), 0}, t, 5) == 4 &&
+              !strcmp(t, "a0i9"));
+        CHECK(xq_move_text((xmove){XQ_PTS, 0, 0}, t, sizeof t) == 0 && !t[0]);
+        CHECK(xq_move_text((xmove){0, XQ_PTS, 0}, t, sizeof t) == 0 && !t[0]);
+        t[0] = 'x';
+        CHECK(xq_move_text((xmove){0, 1, 0}, t, 4) == 0 && !t[0] && xq_move_text((xmove){0, 1, 0}, NULL, 8) == 0);
+    }
+
+    /* the round trip over every legal move of every position of a fixed game */
+    {
+        int positions, moves = round_trips(400, &positions);
+        printf("xiangqi round trip: %d positions, %d moves read back\n", positions, moves);
+        CHECK(moves > 0 && positions > 20);
+    }
+
+    /* the readers' lenient forms: script() plays a move before failing on what follows it, reads two moves with no
+     * space between, and leaves a trailing space; xiangqi_show() takes four characters only. None round-trips. */
+    CHECK(refused("h2e2zz", 1) && refused("h2e2-", 1) && refused("h2e29", 1));
+    CHECK(refused("h2-e2", 0) && refused("h2e2h9g7", 2) && refused("h2e2 ", 1) && refused(" h2e2", 1));
+    CHECK(refused("H2E2", 0) && refused("h2e", 0) && refused("", 0));
+    {
+        int played;
+        xq_new(&G);
+        CHECK(trip(&G, 1, "h2e2", &played) && played == 1 && trip(&G, 0, "h9g7", &played) && played == 1);
+        CHECK(G.ply == 2 && !trip(&G, 0, "h2e2", &played) && played == 0);   /* not a legal move now */
     }
 
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
