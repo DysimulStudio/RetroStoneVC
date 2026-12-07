@@ -100,3 +100,16 @@ int bt_script(btgame *g, const char *s)
     }
     return 1;
 }
+
+int bt_move_text(btmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 5 || m.from < 0 || m.from >= BT_SQUARES || m.to < 0 || m.to >= BT_SQUARES) return 0;
+    out[0] = (char)('a' + m.from % 8);
+    out[1] = (char)('1' + m.from / 8);
+    out[2] = (char)('a' + m.to % 8);
+    out[3] = (char)('1' + m.to / 8);
+    out[4] = 0;
+    return 4;
+}

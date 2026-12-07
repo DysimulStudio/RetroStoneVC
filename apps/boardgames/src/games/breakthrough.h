@@ -47,6 +47,9 @@ void bt_new(btgame *g);
 int  bt_play(btgame *g, btmove m);              /* 0: not a legal move */
 int  bt_undo(btgame *g);                        /* 0: nothing to undo */
 int  bt_script(btgame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* m written in that notation, its two squares and nothing between ("a2a3"): its length; 0 (and "" when cap > 0): not
+ * a move, or cap < 5 */
+int  bt_move_text(btmove m, char *out, int cap);
 #define bt_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (breakthrough_bot.c, bots.h), and what the screen (breakthrough.c) gives it; a headless test defines those

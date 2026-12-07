@@ -88,6 +88,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, two squares each (bt_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) bt_move_text(G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (breakthrough_bot.c) -------------------------------------------------------------------------------- */
 const btgame *breakthrough_live(void) { return &G; }
 
@@ -303,6 +310,6 @@ static const game breakthrough_game = {
     .id = "breakthrough", .order = 200, .variants = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(breakthrough_game)

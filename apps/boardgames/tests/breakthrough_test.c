@@ -133,6 +133,133 @@ static void test_game(void)
     CHECK(ok && bt_winner(pos()) >= 0 && G.ply <= 177);
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (breakthrough.c: bt_move_text of that move) writes the same text back. The shell's two readers:
+ * script() (breakthrough.c: bt_script) and breakthrough_show() (the bot's play: in play), copied from
+ * breakthrough.c (SDL there). */
+static int read_show(btgame *g, const char *move)
+{
+    btmove l[BT_MAX_MOVES];
+    int n = bt_legal(bt_pos(g), l), k = -1;
+    int from = bt_square(move), sep = from >= 0 && (move[2] == '-' || move[2] == 'x');
+    int to = from >= 0 ? bt_square(move + 2 + sep) : -1;
+    for (int i = 0; to >= 0 && !move[4 + sep] && k < 0 && i < n; i++)
+        if (l[i].from == from && l[i].to == to) k = i;
+    if (k < 0 || bt_winner(bt_pos(g)) >= 0) return 0;
+    bt_play(g, l[k]);
+    return 1;
+}
+
+/* s read on g (show: by breakthrough_show, else by script) and judged as the shell does: 1 taken; *played: the moves
+ * it played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(btgame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, ok = show ? read_show(g, s) : bt_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (ok && *played == 1) bt_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const btpos *a, const btpos *b)
+{
+    return !memcmp(a->at, b->at, sizeof a->at) && a->side == b->side && a->left[0] == b->left[0] &&
+           a->left[1] == b->left[1];
+}
+
+/* a fixed game from the start, move (7 * ply + 3) mod the legal count, to its winner; at every position, every legal
+ * move's text read by both readers plays exactly that move and is taken. The moves checked, or -1: one failed */
+static int round_trips(int *positions, int *captures)
+{
+    int checked = 0;
+    bt_new(&G);
+    *positions = *captures = 0;
+    while (bt_winner(pos()) < 0 && G.ply < BT_MAX_PLY) {
+        btmove m[BT_MAX_MOVES];
+        int n = bt_legal(pos(), m);
+        (*positions)++;
+        for (int i = 0; i < n; i++) {
+            char t[8];
+            btpos want = *pos();
+            bt_make(&want, m[i]);
+            if (bt_move_text(m[i], t, sizeof t) != 4) return -1;
+            *captures += m[i].capture;
+            for (int show = 0; show < 2; show++) {
+                int before = G.ply, played, ok = trip(&G, show, t, &played);
+                btmove got = G.move[before];
+                int good = ok && got.from == m[i].from && got.to == m[i].to && got.capture == m[i].capture &&
+                           same(pos(), &want);
+                while (played-- > 0) bt_undo(&G);
+                if (!good || G.ply != before) return -1;
+                checked++;
+            }
+        }
+        if (!n || !bt_play(&G, m[(7u * (unsigned)G.ply + 3u) % (unsigned)n])) return -1;
+    }
+    return bt_winner(pos()) >= 0 ? checked : -1;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read from the start by both: 1 when it is
+ * so, script() played at least `least` moves of it, breakthrough_show() at least `shown`, and the game is back at
+ * the start once they are taken back */
+static int refused(const char *s, int least, int shown)
+{
+    btpos start;
+    int all = 1;
+    bt_start(&start);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        bt_new(&G);
+        all &= !trip(&G, show, s, &played) && played >= (show ? shown : least);
+        while (played-- > 0) bt_undo(&G);
+        all &= G.ply == 0 && same(pos(), &start);
+    }
+    return all;
+}
+
+static void test_notation(void)
+{
+    /* a move's two squares, nothing between (a capture too); none for a square off the board or no room */
+    char t[8] = "x";
+    CHECK(bt_move_text((btmove){(int8_t)bt_square("a2"), (int8_t)bt_square("a3"), 0}, t, sizeof t) == 4 &&
+          !strcmp(t, "a2a3"));
+    CHECK(bt_move_text((btmove){(int8_t)bt_square("h7"), (int8_t)bt_square("g6"), 1}, t, 5) == 4 &&
+          !strcmp(t, "h7g6"));
+    CHECK(bt_move_text((btmove){-1, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(bt_move_text((btmove){0, 64, 0}, t, sizeof t) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(bt_move_text((btmove){0, 8, 0}, t, 4) == 0 && !t[0] && bt_move_text((btmove){0, 8, 0}, NULL, 8) == 0);
+
+    /* the round trip over every legal move of every position of a fixed game, to its winner */
+    int positions, captures, moves = round_trips(&positions, &captures);
+    printf("breakthrough round trip: %d positions, %d moves read back (%d captures)\n", positions, moves, captures);
+    CHECK(moves > 0 && positions > 20 && captures > 0);
+
+    /* a capture written without its "x", read back by both readers */
+    setup("d4", "c5 h8", 0);
+    {
+        int played;
+        CHECK(trip(&G, 0, "d4c5", &played) && played == 1 && G.move[0].capture && bt_undo(&G));
+        CHECK(trip(&G, 1, "d4c5", &played) && played == 1 && G.move[0].capture && bt_undo(&G));
+    }
+
+    /* the readers' lenient forms: both take "-" or "x" between the squares (x on any move, - on a capture);
+     * script() also spaces around a move and two moves in one text. None round-trips. */
+    CHECK(refused("a2-a3", 1, 1) && refused("a2xa3", 1, 1) && refused("a2-b3", 1, 1) && refused("a2xb3", 1, 1));
+    CHECK(refused("a2a3 ", 1, 0) && refused(" a2a3", 1, 0) && refused("a2a3 h7h6", 2, 0));
+    CHECK(refused("a2-a3 h7xh6", 2, 0) && refused("a2a3zz", 0, 0) && refused("a2-a3x", 0, 0));
+    CHECK(refused("a2--a3", 0, 0) && refused("a2a4", 0, 0) && refused("A2A3", 0, 0) && refused("a2", 0, 0));
+    CHECK(refused("", 0, 0));
+    setup("d4", "c5 h8", 0);
+    CHECK(trip(&G, 0, "d4-c5", &(int){0}) == 0 && G.ply == 1 && G.move[0].capture);   /* "-" on a capture: played */
+    {
+        int played;
+        bt_new(&G);
+        CHECK(trip(&G, 1, "a2a3", &played) && played == 1 && trip(&G, 0, "h7h6", &played) && played == 1);
+        CHECK(G.ply == 2 && !trip(&G, 1, "a2a3", &played) && played == 0);   /* not a legal move now */
+    }
+}
+
 int main(void)
 {
     test_start();
@@ -140,6 +267,7 @@ int main(void)
     test_ends();
     test_undo();
     test_game();
+    test_notation();
     printf("breakthrough: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
