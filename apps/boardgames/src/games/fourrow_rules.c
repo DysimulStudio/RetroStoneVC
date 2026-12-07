@@ -65,3 +65,14 @@ int fr_undo(fr_game *g)
     g->line = 0;
     return 1;
 }
+
+/* the notation script() reads: the column, 1 to 7 from the left; "" (when cap > 0) and 0 for no column or cap < 2 */
+int fr_move_text(int col, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 2 || col < 0 || col >= FR_COLS) return 0;
+    out[0] = (char)('1' + col);
+    out[1] = 0;
+    return 1;
+}

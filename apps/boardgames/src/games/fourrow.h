@@ -34,6 +34,7 @@ int  fr_undo(fr_game *g);               /* takes the last disc back; 0: nothing 
 int  fr_turn(const fr_game *g);         /* the player to move */
 int  fr_status(const fr_game *g);       /* FR_* */
 int  fr_left(const fr_game *g, int player);   /* the discs a player still has (21 at the start) */
+int  fr_move_text(int col, char *out, int cap);   /* column col in the notation ("4"): its length; 0 (and ""): none */
 
 /* the bot (fourrow_bot.c, bots.h), and what the screen (fourrow.c) gives it; a headless test defines those two */
 const fr_game *fourrow_live(void);      /* the game on the screen, read-only: the bot copies it at entry */
