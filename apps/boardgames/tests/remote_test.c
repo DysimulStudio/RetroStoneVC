@@ -319,6 +319,48 @@ static void head_table(void)
     }
 }
 
+/* ---- the head's games: only remote.c's table, each to its highest variant ---------------------------------------- */
+static int head_of(const char *game, int variant, remote_head *h)
+{
+    char b[256];
+    int k = snprintf(b, sizeof b, "v 1\ngame %s\nvariant %d\nseats 2\nlocal 0\nseed 7\n", game, variant);
+    return k > 0 && (size_t)k < sizeof b && head_n(b, (size_t)k, h);
+}
+
+static void head_games(void)
+{
+    static const struct { const char *id; int highest; } table[] = {
+        {"chess", 8}, {"draughts", 7}, {"fourrow", 0}, {"xiangqi", 0}, {"makruk", 0}, {"janggi", 0},
+        {"breakthrough", 0}, {"hex", 2},
+    };
+    /* games with history() that are not on the table; ids near one on it; an empty id; 16 characters */
+    static const char *off[] = {
+        "reversi", "backgammon", "hearts", "hanoi", "Fourrow", "fourrow ", " fourrow", "FOURROW", "fourro",
+        "fourrows", "Hex", "hex ", "he", "hexx", "breakthroug", "breakthroughs", "chess draughts", "", "go",
+        "abcdefghijklmnop", "breakthrough1234", "breakthrough12345",
+    };
+    char what[96];
+    remote_head h;
+    for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+        int all = 1;
+        for (int v = 0; v <= table[i].highest; v++)
+            all &= head_of(table[i].id, v, &h) && !strcmp(h.game, table[i].id) && h.variant == v;
+        all &= !head_of(table[i].id, table[i].highest + 1, &h) && !h.game[0] && !h.variant;
+        all &= !head_of(table[i].id, 10, &h);
+        snprintf(what, sizeof what, "%s: variants 0..%d taken, %d refused", table[i].id, table[i].highest,
+                 table[i].highest + 1);
+        CHECK_ROW(all, what);
+    }
+    for (size_t i = 0; i < sizeof off / sizeof off[0]; i++) {
+        snprintf(what, sizeof what, "game '%s' refused", off[i]);
+        CHECK_ROW(!head_of(off[i], 0, &h) && !h.game[0], what);
+    }
+    /* an id on the table with a byte after it inside the line, a NUL or a byte outside ASCII */
+    const char nul[] = "v 1\ngame hex\0\nvariant 0\nseats 2\nlocal 1\nseed 7\n";
+    CHECK(head_refused(nul, sizeof nul - 1));
+    CHECK(!head_of("hex\xc3\xa9", 0, &h) && !head_of("fourrow\t", 0, &h));
+}
+
 /* ---- the hostile table: in (the first line refused: bad) --------------------------------------------------------- */
 static const struct { const char *s; int bad; } in_bad[] = {
     {"\n", 1},                                                  /* an empty line */
@@ -711,6 +753,7 @@ int main(void)
 {
     parsers();
     head_table();
+    head_games();
     in_table();
     shapes();
     files();

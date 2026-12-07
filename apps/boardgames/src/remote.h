@@ -7,8 +7,9 @@
  * The folder: its name exactly 16 of a-z 0-9. Inside:
  *   head  the game, written once before the start, at most REMOTE_HEAD_MAX bytes, exactly these six lines in order:
  *           v 1
- *           game <chess|draughts>
- *           variant <n>         chess 0..8, draughts 0..7
+ *           game <id>           a game of remote.c's table, byte for byte: chess, draughts, fourrow, xiangqi,
+ *                               makruk, janggi, breakthrough, hex
+ *           variant <n>         0..the game's highest on that table: chess 8, draughts 7, hex 2, the others 0
  *           seats 2
  *           local <n>           the seat played on this device, 0..seats - 1
  *           seed <n>            0..4294967295
@@ -38,7 +39,7 @@
 #define REMOTE_LINE_MAX  127                    /* a line given to remote_append, without its LF */
 
 typedef struct {
-    char game[16];                              /* "chess" or "draughts" */
+    char game[16];                              /* an id of remote.c's table */
     int variant, seats, here;                   /* here: the seat played on this device (head's "local") */
     uint32_t seed;
 } remote_head;

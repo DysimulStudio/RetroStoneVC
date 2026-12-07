@@ -71,6 +71,29 @@ static int field_number(const char **p, const char *end, const char *key, uint64
     return field(p, end, key, &val, &n) && number(val, n, max, v);
 }
 
+/* the games a head may name, each with its highest variant: the only ids taken, byte for byte. One line a game
+ * between the two marker lines, kept in this exact shape (a check outside this file reads it). */
+static const struct { const char *id; int highest; } remote_games[] = {
+/* remote-games-begin */
+    {"chess", 8},
+    {"draughts", 7},
+    {"fourrow", 0},
+    {"xiangqi", 0},
+    {"makruk", 0},
+    {"janggi", 0},
+    {"breakthrough", 0},
+    {"hex", 2},
+/* remote-games-end */
+};
+
+/* s[0..n) is a game of the table: its highest variant; -1: not */
+static int game_highest(const char *s, size_t n)
+{
+    for (size_t i = 0; i < sizeof remote_games / sizeof remote_games[0]; i++)
+        if (strlen(remote_games[i].id) == n && !memcmp(remote_games[i].id, s, n)) return remote_games[i].highest;
+    return -1;
+}
+
 int remote_parse_head(const char *buf, size_t len, remote_head *h)
 {
     size_t n;
@@ -79,10 +102,10 @@ int remote_parse_head(const char *buf, size_t len, remote_head *h)
     if (!buf || len > REMOTE_HEAD_MAX) return 0;
     const char *p = buf, *end = buf + len, *game;
     if (!field_number(&p, end, "v", 1, &version) || version != 1 || !field(&p, end, "game", &game, &n)) return 0;
-    int chess = n == 5 && !memcmp(game, "chess", 5), draughts = n == 8 && !memcmp(game, "draughts", 8);
-    if (!chess && !draughts) return 0;
+    int highest = n < sizeof h->game ? game_highest(game, n) : -1;
+    if (highest < 0) return 0;
     /* every value is read whole by number(): no other byte (a space, CR, NUL, tab, beyond ASCII) passes */
-    if (!field_number(&p, end, "variant", chess ? 8 : 7, &variant) || !field_number(&p, end, "seats", 2, &seats) ||
+    if (!field_number(&p, end, "variant", (uint64_t)highest, &variant) || !field_number(&p, end, "seats", 2, &seats) ||
         seats != 2 || !field_number(&p, end, "local", seats - 1, &here) ||
         !field_number(&p, end, "seed", UINT32_MAX, &seed) || p != end) return 0;
     memcpy(h->game, game, n);
