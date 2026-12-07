@@ -258,3 +258,16 @@ int mk_script(mkgame *g, const char *s)
     }
     return 1;
 }
+
+int mk_move_text(mkmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 5 || m.from >= 64 || m.to >= 64) return 0;
+    out[0] = (char)('a' + MK_FILE(m.from));
+    out[1] = (char)('1' + MK_RANK(m.from));
+    out[2] = (char)('a' + MK_FILE(m.to));
+    out[3] = (char)('1' + MK_RANK(m.to));
+    out[4] = 0;
+    return 4;
+}

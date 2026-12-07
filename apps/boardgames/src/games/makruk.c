@@ -97,6 +97,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, two squares each (mk_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) mk_move_text(G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (makruk_bot.c) -------------------------------------------------------------------------------------- */
 const mkgame *makruk_live(void) { return &G; }
 
@@ -408,6 +415,6 @@ static const game makruk_game = {
     .id = "makruk", .order = 165, .variants = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(makruk_game)

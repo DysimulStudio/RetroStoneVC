@@ -82,6 +82,9 @@ int  mk_undo(mkgame *g);                        /* 0: nothing to undo */
 /* MS_CHECKMATE: the player to move lost; MS_STALEMATE, MS_BARE, MS_COUNT, MS_REPETITION, MS_LONG: a draw */
 mkstatus mk_status(const mkgame *g);
 int  mk_script(mkgame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* m written in that notation, its two squares and nothing else ("e3e4"): its length; 0 (and "" when cap > 0): not a
+ * move, or cap < 5 */
+int  mk_move_text(mkmove m, char *out, int cap);
 #define mk_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (makruk_bot.c, bots.h): the game on the screen, read-only, and one move ("e3e4") played as if tapped

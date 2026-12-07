@@ -247,6 +247,127 @@ static void test_undo(void)
     CHECK(mk_script(&G, "e3-e4 d6-d5 e4xd5") && G.ply == 3 && !mk_script(&G, "d7d6"));   /* no Bia on rank 7 */
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (makruk.c: mk_move_text of that move) writes the same text back. The shell's two readers: script()
+ * (makruk.c: mk_script) and makruk_show() (the bot's play: in play), copied from makruk.c (SDL there). */
+static int read_show(mkgame *g, const char *move)
+{
+    mkmove l[MK_MAX_MOVES];
+    int n = mk_legal(mk_pos(g), l), k = -1;
+    int a = move ? mk_square(move) : -1, b = a >= 0 ? mk_square(move + 2) : -1;
+    for (int i = 0; b >= 0 && k < 0 && i < n; i++)
+        if (l[i].from == a && l[i].to == b) k = i;
+    if (k < 0 || move[4] || mk_status(g) != MS_PLAY) return 0;
+    mk_play(g, l[k]);
+    return 1;
+}
+
+/* s read on g (show: by makruk_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(mkgame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, ok = show ? read_show(g, s) : mk_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (ok && *played == 1) mk_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const mkpos *a, const mkpos *b)
+{
+    return !memcmp(a->sq, b->sq, sizeof a->sq) && a->side == b->side && a->count_kind == b->count_kind &&
+           a->counter == b->counter && a->count == b->count && a->limit == b->limit && a->quiet == b->quiet;
+}
+
+/* a fixed game from the start, move (7 * ply + 3) mod the legal count, to its end or `plies`; at every position, every
+ * legal move's text read by both readers plays exactly that move and is taken. The moves checked, or -1: one failed */
+static int round_trips(int plies, int *positions, int *promotions)
+{
+    int checked = 0;
+    mk_new(&G);
+    *positions = *promotions = 0;
+    while (G.ply < plies && mk_status(&G) == MS_PLAY) {
+        mkmove m[MK_MAX_MOVES];
+        int n = mk_legal(pos(), m);
+        (*positions)++;
+        for (int i = 0; i < n; i++) {
+            char t[8];
+            mkpos want = *pos();
+            mk_make(&want, m[i]);
+            if (mk_move_text(m[i], t, sizeof t) != 4) return -1;
+            *promotions += m[i].promo;
+            for (int show = 0; show < 2; show++) {
+                int before = G.ply, played, ok = trip(&G, show, t, &played);
+                mkmove got = G.move[before];
+                int good = ok && got.from == m[i].from && got.to == m[i].to && got.promo == m[i].promo &&
+                           got.taken == m[i].taken && same(pos(), &want);
+                while (played-- > 0) mk_undo(&G);
+                if (!good || G.ply != before) return -1;
+                checked++;
+            }
+        }
+        mk_play(&G, m[(7u * (unsigned)G.ply + 3u) % (unsigned)n]);
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read from the start by both: 1 when it is
+ * so, script() played at least `least` moves of it, and the game is back at the start once they are taken back */
+static int refused(const char *s, int least)
+{
+    mkpos start;
+    int all = 1;
+    mk_start(&start);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        mk_new(&G);
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) mk_undo(&G);
+        all &= G.ply == 0 && same(pos(), &start);
+    }
+    return all;
+}
+
+static void test_notation(void)
+{
+    /* a move's two squares; none for a square off the board or no room */
+    char t[8] = "x";
+    CHECK(mk_move_text((mkmove){(uint8_t)mk_square("e3"), (uint8_t)mk_square("e4"), 0, 0}, t, sizeof t) == 4 &&
+          !strcmp(t, "e3e4"));
+    CHECK(mk_move_text((mkmove){(uint8_t)mk_square("a1"), (uint8_t)mk_square("h8"), 1, 0}, t, 5) == 4 &&
+          !strcmp(t, "a1h8"));
+    CHECK(mk_move_text((mkmove){64, 0, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(mk_move_text((mkmove){0, 64, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(mk_move_text((mkmove){0, 1, 0, 0}, t, 4) == 0 && !t[0] && mk_move_text((mkmove){0, 1, 0, 0}, NULL, 8) == 0);
+
+    /* the round trip over every legal move of every position of a fixed game */
+    int positions, promotions, moves = round_trips(400, &positions, &promotions);
+    printf("makruk round trip: %d positions, %d moves read back (%d promotions)\n", positions, moves, promotions);
+    CHECK(moves > 0 && positions > 20);
+
+    /* a promotion written as any move (nothing more), read back by both readers */
+    setup("Ka1 kh8 Pe5 pd6", MK_WHITE);
+    {
+        int played;
+        CHECK(trip(&G, 0, "e5d6", &played) && played == 1 && G.move[0].promo && mk_undo(&G));
+        CHECK(trip(&G, 1, "e5e6", &played) && played == 1 && G.move[0].promo && mk_undo(&G));
+    }
+
+    /* the readers' lenient forms: script() takes "-" or "x" between the squares (x on any move), spaces around a
+     * move, and two moves in one text; makruk_show() takes the four characters only. None round-trips. */
+    CHECK(refused("e3-e4", 1) && refused("e3xe4", 1) && refused("e3e4 ", 1) && refused(" e3e4", 1));
+    CHECK(refused("e3e4 d6d5", 2) && refused("e3-e4 d6xd5", 2));
+    CHECK(refused("e3e4zz", 0) && refused("e3e4x", 0) && refused("e3e5", 0) && refused("E3E4", 0));
+    CHECK(refused("e3", 0) && refused("", 0));
+    {
+        int played;
+        mk_new(&G);
+        CHECK(trip(&G, 1, "e3e4", &played) && played == 1 && trip(&G, 0, "d6d5", &played) && played == 1);
+        CHECK(G.ply == 2 && !trip(&G, 1, "e3e4", &played) && played == 0);   /* not a legal move now */
+    }
+}
+
 int main(void)
 {
     test_start();
@@ -256,6 +377,7 @@ int main(void)
     test_counting();
     test_draws();
     test_undo();
+    test_notation();
     printf("makruk: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
