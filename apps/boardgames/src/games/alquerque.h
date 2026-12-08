@@ -64,6 +64,10 @@ int  aq_undo(aqgame *g);                        /* 0: nothing to undo */
 /* AS_STUCK: the player to move cannot move (or has no pieces left) and lost; AS_REPETITION, AS_QUIET: a draw */
 aqstatus aq_status(const aqgame *g);
 int  aq_script(aqgame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+int  aq_turns(const aqgame *g);                 /* the whole turns made (a chain is one; one still going on is not) */
+/* turn t of g (0 .. aq_turns - 1) written whole as the bot writes it ("c2-c3", "b2xd4xb4"): its length; 0 (and ""
+ * when cap > 0): no such turn, or it does not fit in cap (a turn is never cut) */
+int  aq_turn_text(const aqgame *g, int t, char *out, int cap);
 #define aq_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (alquerque_bot.c, bots.h), and what the screen (alquerque.c) gives it; a headless test defines those two */

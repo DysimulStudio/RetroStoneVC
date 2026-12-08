@@ -143,3 +143,37 @@ int aq_script(aqgame *g, const char *s)
     }
     return 1;
 }
+
+/* 1: move i of g ends a turn (the side to move changed; a chain goes on with the same side) */
+static int turn_end(const aqgame *g, int i) { return g->pos[i + 1].side != g->pos[i].side; }
+
+int aq_turns(const aqgame *g)
+{
+    int n = 0;
+    for (int i = 0; i < g->ply; i++) n += turn_end(g, i);
+    return n;
+}
+
+int aq_turn_text(const aqgame *g, int t, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    int first = 0, i = 0;
+    if (t < 0) return 0;
+    for (; i < g->ply; i++)                     /* the turn: moves first..i */
+        if (turn_end(g, i)) {
+            if (!t--) break;
+            first = i + 1;
+        }
+    if (i == g->ply || 2 + 3 * (i - first + 1) >= cap) return 0;
+    int k = 0;
+    out[k++] = (char)('a' + aq_x(g->move[first].from));
+    out[k++] = (char)('1' + aq_y(g->move[first].from));
+    for (int j = first; j <= i; j++) {
+        out[k++] = g->move[j].over >= 0 ? 'x' : '-';
+        out[k++] = (char)('a' + aq_x(g->move[j].to));
+        out[k++] = (char)('1' + aq_y(g->move[j].to));
+    }
+    out[k] = 0;
+    return k;
+}
