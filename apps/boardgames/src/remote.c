@@ -83,6 +83,14 @@ static const struct { const char *id; int highest; } remote_games[] = {
     {"janggi", 0},
     {"breakthrough", 0},
     {"hex", 2},
+    {"baghchal", 0},
+    {"jungle", 0},
+    {"surakarta", 0},
+    {"tafl", 2},
+    {"rithmomachia", 2},
+    {"spread", 3},
+    {"konane", 2},
+    {"ygame", 2},
 /* remote-games-end */
 };
 
