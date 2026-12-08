@@ -152,3 +152,21 @@ int kn_script(kngame *g, const char *s)
     }
     return 1;
 }
+
+int kn_move_text(int n, knmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 8 || n < 1 || n > KN_MAX_N || m.from < 0 || m.to < 0 || m.from >= n * n || m.to >= n * n) return 0;
+    int k = 0;
+    for (int e = 0; e < 2; e++) {
+        int s = e ? m.to : m.from, rank = s / n + 1;
+        if (e && m.to == m.from) break;         /* a removal: its square alone */
+        if (e) out[k++] = '-';
+        out[k++] = (char)('a' + s % n);
+        if (rank >= 10) out[k++] = (char)('0' + rank / 10);
+        out[k++] = (char)('0' + rank % 10);
+    }
+    out[k] = 0;
+    return k;
+}

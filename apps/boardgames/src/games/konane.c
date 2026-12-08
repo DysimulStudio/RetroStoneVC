@@ -98,6 +98,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, as the bot writes them (kn_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) kn_move_text(n, G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (konane_bot.c) -------------------------------------------------------------------------------------- */
 const kngame *konane_live(void) { return &G; }
 
@@ -341,6 +348,6 @@ static const game konane_game = {
     .id = "konane", .order = 205, .variants = KN_VARIANTS,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(konane_game)

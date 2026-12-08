@@ -58,6 +58,9 @@ int  kn_play(kngame *g, knmove m);              /* 0: the game is too long */
 int  kn_undo(kngame *g);                        /* 0: nothing to undo */
 int  kn_winner(const kngame *g);                /* the winner (the player to move has no move); -1: the game goes on */
 int  kn_script(kngame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* m on an n x n board written as the bot writes it ("e4" a removal, "c4-e4" a jump, "c4-g4" a longer one): its
+ * length; 0 (and "" when cap > 0): not a move on that board, or cap < 8 */
+int  kn_move_text(int n, knmove m, char *out, int cap);
 #define kn_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (konane_bot.c, bots.h), and what the screen (konane.c) gives it; a headless test defines those two */
