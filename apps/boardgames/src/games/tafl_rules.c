@@ -226,3 +226,20 @@ int tf_script(tgame *g, const char *s)
     }
     return 1;
 }
+
+int tf_move_text(int variant, tmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    int n = tf_size(variant), k = 0;
+    if (cap < 8 || variant < TF_HNEFATAFL || variant > TF_BRANDUBH || m.from >= n * n || m.to >= n * n) return 0;
+    for (int e = 0; e < 2; e++) {
+        int s = e ? m.to : m.from, rank = s / n + 1;
+        if (e) out[k++] = '-';
+        out[k++] = (char)('a' + s % n);
+        if (rank >= 10) out[k++] = (char)('0' + rank / 10);
+        out[k++] = (char)('0' + rank % 10);
+    }
+    out[k] = 0;
+    return k;
+}

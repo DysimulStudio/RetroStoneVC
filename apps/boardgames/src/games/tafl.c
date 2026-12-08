@@ -123,6 +123,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, as the bot writes them (tf_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) tf_move_text(G.variant, G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (tafl_bot.c) ---------------------------------------------------------------------------------------- */
 const tgame *tafl_live(void) { return &G; }
 
@@ -413,6 +420,6 @@ static const game tafl_game = {
     .id = "tafl", .order = 220, .variants = 3,      /* Hnefatafl, Tablut, Brandubh */
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(tafl_game)

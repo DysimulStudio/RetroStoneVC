@@ -54,6 +54,158 @@ static int can(const char *from, const char *to)
 
 static int at(const char *s) { return tf_pos(&G)->sq[sq(s)]; }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (tafl.c: tf_move_text of that move) writes the same text back. The shell's two readers: script() (a
+ * game's moves at its start: tf_script) and tafl_show() (the bot's play: in play), copied from tafl.c (SDL there). */
+static int read_show(tgame *g, const char *move)
+{
+    static tmove l[TF_MAX_MOVES];
+    int n = tf_legal(tf_pos(g), g->variant, l), used, a = tf_square(g->variant, move, &used), b = -1, k = -1;
+    if (a >= 0) {
+        move += used;
+        if (*move == '-' || *move == 'x') move++;
+        b = tf_square(g->variant, move, &used);
+    }
+    for (int i = 0; b >= 0 && !move[used] && i < n; i++)
+        if (l[i].from == a && l[i].to == b) { k = i; break; }
+    if (k < 0 || tf_status(g) != TF_PLAY) return 0;
+    tmove m = l[k];
+    tf_play(g, &m);
+    return 1;
+}
+
+/* s read on g (show: by tafl_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(tgame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, took = show ? read_show(g, s) : tf_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (took && *played == 1) tf_move_text(g->variant, g->move[before], m, sizeof m);
+    return took && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const tpos *a, const tpos *b) { return !memcmp(a->sq, b->sq, sizeof a->sq) && a->side == b->side; }
+
+/* g's move m by its text, read by both readers: exactly that move with the same captures, taken, and taken back */
+static int trips_to(tgame *g, tmove m)
+{
+    char t[8];
+    tpos want = *tf_pos(g);
+    tf_make(&want, g->variant, &m);
+    int len = tf_move_text(g->variant, m, t, sizeof t);
+    if (len < 5 || len > 7) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, took = trip(g, show, t, &played);
+        tmove got = g->move[before];
+        int good = took && got.from == m.from && got.to == m.to && got.ncap == m.ncap &&
+                   !memcmp(got.cap, m.cap, m.ncap) && same(tf_pos(g), &want);
+        while (played-- > 0) tf_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game on board v from the start, move (7 * ply + 3) mod the legal count, to its end or `plies`; at every
+ * position every legal move's text read back by both readers to exactly that move. The moves checked, or -1;
+ * *takes: the moves among them that capture, *long_ranks: those with a rank of two digits */
+static int round_trips(int v, int plies, int *positions, int *takes, int *long_ranks)
+{
+    static tmove m[TF_MAX_MOVES];
+    int checked = 0, n2 = tf_size(v) * 9;
+    tf_new(&G, v);
+    *positions = *takes = *long_ranks = 0;
+    while (G.ply < plies && tf_status(&G) == TF_PLAY) {
+        int n = tf_legal(tf_pos(&G), v, m);
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2) {
+            tpos after = *tf_pos(&G);
+            tmove c = m[i];
+            tf_make(&after, v, &c);
+            *takes += c.ncap > 0;
+            *long_ranks += m[i].from >= n2 || m[i].to >= n2;
+            if (!trips_to(&G, m[i])) return -1;
+        }
+        tmove k = m[(7u * (unsigned)G.ply + 3u) % (unsigned)n];
+        tf_play(&G, &k);
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on the game as it is: 1 when
+ * it is so, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1, ply = G.ply;
+    tpos was = *tf_pos(&G);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) tf_undo(&G);
+        all &= G.ply == ply && same(tf_pos(&G), &was);
+    }
+    return all;
+}
+
+static int text_is(int variant, const char *from, const char *to, int cap, const char *want)
+{
+    char t[8] = "x";
+    int used, a = tf_square(variant, from, &used), b = tf_square(variant, to, &used);
+    tmove m = {(uint8_t)a, (uint8_t)b, 0, {0}};
+    return tf_move_text(variant, m, t, cap) == (int)strlen(want) && !strcmp(t, want);
+}
+
+/* the notation, the round trip on every board, the lenient forms */
+static void notation(void)
+{
+    char t[8] = "x";
+    ok("the text: two squares and a dash", text_is(H, "a4", "d4", 8, "a4-d4") && text_is(T, "i9", "a9", 8, "i9-a9") &&
+       text_is(B, "g1", "a1", 8, "g1-a1"));
+    ok("the text: ranks of two digits", text_is(H, "d11", "d10", 8, "d11-d10") &&
+       text_is(H, "k10", "k11", 8, "k10-k11") && text_is(H, "a1", "a11", 8, "a1-a11"));
+    ok("no text off the board", tf_move_text(B, (tmove){49, 0, 0, {0}}, t, 8) == 0 && !t[0] &&
+       tf_move_text(T, (tmove){0, 81, 0, {0}}, t, 8) == 0 && !t[0] &&
+       tf_move_text(H, (tmove){121, 0, 0, {0}}, t, 8) == 0 && !t[0]);
+    t[0] = 'x';
+    ok("no text for a board not there", tf_move_text(3, (tmove){0, 1, 0, {0}}, t, 8) == 0 && !t[0] &&
+       tf_move_text(-1, (tmove){0, 1, 0, {0}}, t, 8) == 0 && !t[0]);
+    t[0] = 'x';
+    ok("no text without room for the longest", tf_move_text(B, (tmove){0, 1, 0, {0}}, t, 7) == 0 && !t[0] &&
+       tf_move_text(H, (tmove){0, 1, 0, {0}}, NULL, 8) == 0);
+
+    for (int v = 0; v < 3; v++) {
+        int positions, takes, long_ranks, moves = round_trips(v, 600, &positions, &takes, &long_ranks);
+        printf("tafl round trip, board %d: %d positions, %d moves read back, %d captures and %d with a rank of two "
+               "digits among them, ended %d at ply %d\n", v, positions, moves, takes, long_ranks,
+               (int)tf_status(&G), G.ply);
+        ok("the round trip over every legal move of every position of a fixed game",
+           moves > 0 && positions > 20 && takes > 0 && (v || long_ranks > 0));
+    }
+
+    int played;
+    tf_new(&G, H);
+    ok("the sent forms, by both readers", trip(&G, 0, "a4-d4", &played) && trip(&G, 1, "f4-e4", &played) &&
+       trip(&G, 1, "d11-d10", &played) && trip(&G, 0, "e4-e3", &played) && G.ply == 4);
+    tf_new(&G, H);
+    /* the readers' lenient forms: both take a move written "a4d4" or "a4xd4"; script() reads two moves with or without
+     * a space between, leaves spaces around a move, and plays a move before failing on what follows it */
+    ok("lenient: a4d4, a4xd4, d11d10, d11xd10", refused("a4d4", 0) && refused("a4xd4", 0) &&
+       refused("d11d10", 0) && refused("d11xd10", 0));
+    ok("lenient: spaces round a move", refused("a4-d4 ", 1) && refused(" a4-d4", 1) && refused("  a4-d4", 1));
+    ok("lenient: two moves", refused("a4-d4 f4-e4", 2) && refused("a4-d4f4-e4", 2) && refused("a4d4f4e4", 2));
+    ok("lenient: a move, then what is not one", refused("a4-d4zz", 1) && refused("a4-d4-", 1) &&
+       refused("a4-d4 a4-d4", 1) && refused("a4-d4x", 1));
+    ok("refused: not a move", refused("a04-d4", 0) && refused("a4-d04", 0) && refused("a4--d4", 0) &&
+       refused("A4-D4", 0) && refused("l4-k4", 0) && refused("a4-d", 0) && refused("a4", 0) && refused("", 0) &&
+       refused("a4-f4", 0) && refused("f4-e4", 0) && refused("d11-d12", 0) && refused("a4:d4", 0));
+    tf_new(&G, B);
+    ok("refused: off a smaller board", refused("a8-a9", 0) && refused("h4-g4", 0) && trip(&G, 1, "d2-a2", &played));
+    setup(H, 1, "Kc1 Ae8");
+    ok("refused: the game over", trip(&G, 1, "c1-a1", &played) && tf_status(&G) == TF_WON1 &&
+       refused("e8-e7", 0));
+}
+
 int main(void)
 {
     /* the start */
@@ -233,6 +385,8 @@ int main(void)
     ok("illegal moves refused", !tf_script(&G, "a6-f6") && !tf_script(&G, "a5-a5") && !tf_script(&G, "f6-f9"));
     while (tf_undo(&G)) {}
     ok("undo all the way", G.ply == 0 && !memcmp(&start, tf_pos(&G), sizeof start));
+
+    notation();
 
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;

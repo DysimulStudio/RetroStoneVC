@@ -72,6 +72,9 @@ int  tf_undo(tgame *g);                                    /* 0: nothing to undo
 tstatus tf_status(const tgame *g);
 /* plays "a4-d4 f2-f3 ...": 0 at the first move that is not legal */
 int  tf_script(tgame *g, const char *moves);
+/* m on the board of `variant` written as the bot writes it ("a4-d4", "a10-c10"): its length; 0 (and "" when
+ * cap > 0): not a move on that board, or cap < 8 */
+int  tf_move_text(int variant, tmove m, char *out, int cap);
 #define tf_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (tafl_bot.c, bots.h: either side, every board), and what the screen (tafl.c) gives it; a headless test
