@@ -8,6 +8,8 @@
 #include <string.h>
 
 #include "games/lasca.h"
+#include "bots.h"
+#include "remote.h"
 
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -186,6 +188,190 @@ static void test_game(void)
     CHECK(ls_script(&G, "c3-d4 e5xc3 b2xd4") && is("d4", "wb") && is("c3", "w") && pos()->side == 1);
 }
 
+/* ---- whole turns: history() (lasca.c: ls_turns, ls_turn_text) gives one entry per whole turn, plies() the rules'
+ * moves (G.ply). A seat played on another device reads a turn with script(), whole: the line is taken only when the
+ * turn count rose by one and the turn's text is the line; else undo() until plies() is what it was (shell.c
+ * remote_play). The line is read from a zeroed slot of the remote seat's size (remote.h). */
+static int same(const lspos *a, const lspos *b)
+{
+    if (a->side != b->side || a->chain != b->chain || a->jumped != b->jumped || a->quiet != b->quiet) return 0;
+    for (int s = 0; s < LS_SQUARES; s++)
+        if (a->col[s].h != b->col[s].h || a->col[s].pc != b->col[s].pc) return 0;
+    return 1;
+}
+
+/* the line s read as the shell reads it: 1 taken; refused: every move of it taken back */
+static int take(const char *s)
+{
+    char slot[REMOTE_MOVE_MAX + 3] = {0};
+    if (strlen(s) > REMOTE_MOVE_MAX) return 0;
+    memcpy(slot, s, strlen(s));
+    int before = ls_turns(&G), made = G.ply;
+    if (ls_status(&G) != LS_PLAY) return 0;
+    int ok = ls_script(&G, slot), after = ls_turns(&G);
+    char m[BOT_MOVE_CAP] = "";
+    if (ok && after == before + 1 && ls_turn_text(&G, before, m, sizeof m) && !strcmp(m, s)) return 1;
+    while (G.ply > made && ls_undo(&G)) {}
+    return 0;
+}
+
+/* the bot's writer (lasca_bot.c: encode, decode, lsb_write), copied: the turn's moves in the notation */
+static int bot_encode(lsmove m) { return m.from | m.to << 6 | (m.over >= 0) << 12; }
+static lsmove bot_decode(int m)
+{
+    int from = m & 63, to = m >> 6 & 63;
+    return (lsmove){(int8_t)from, (int8_t)to, (int8_t)(m >> 12 ? (from + to) / 2 : -1)};
+}
+static void bot_write(const int *moves, int n, char *out, int cap)
+{
+    int k = 0;
+    for (int i = 0; i < n && k + 6 < cap; i++) {
+        lsmove x = bot_decode(moves[i]);
+        if (!i) k += snprintf(out + k, (size_t)(cap - k), "%c%c", 'a' + ls_x(x.from), '1' + ls_y(x.from));
+        k += snprintf(out + k, (size_t)(cap - k), "%c%c%c", x.over >= 0 ? 'x' : '-',
+                      'a' + ls_x(x.to), '1' + ls_y(x.to));
+    }
+}
+
+static struct { int turns, chains, longest, mid, bad; } W;
+
+/* every whole turn from the position at ply `start` (turn count t), a move of the rules at a time (depth first):
+ * mid-chain the count is still t; at the turn's end its text is the bot's, and read by take() from the start it
+ * reaches the same position with the count t + 1 and every move of it in plies() */
+static void walk(int start, int t)
+{
+    if (G.ply > start && pos()->side != G.pos[start].side) {
+        int k = G.ply - start, mv[LS_PIECES + 1];
+        lsmove made[LS_PIECES + 1];
+        char text[BOT_MOVE_CAP], bot[BOT_MOVE_CAP] = "";
+        for (int j = 0; j < k && j <= LS_PIECES; j++) mv[j] = bot_encode(made[j] = G.move[start + j]);
+        bot_write(mv, k, bot, sizeof bot);
+        lspos end = *pos();
+        int len = ls_turn_text(&G, t, text, sizeof text);
+        W.bad += ls_turns(&G) != t + 1 || len != 2 + 3 * k || strcmp(text, bot);
+        for (int j = 0; j < k; j++) W.bad += !ls_undo(&G);
+        int good = G.ply == start && take(text) && G.ply == start + k && ls_turns(&G) == t + 1 && same(pos(), &end);
+        if (!good && !W.bad) printf("walk: turn %d '%s' (bot '%s') not read back to its position\n", t, text, bot);
+        W.bad += !good;
+        while (G.ply > start) ls_undo(&G);
+        for (int j = 0; j < k && j <= LS_PIECES; j++) ls_play(&G, made[j]);   /* as it came: the caller undoes */
+        W.bad += G.ply != start + k || !same(pos(), &end);
+        W.turns++;
+        W.chains += k > 1;
+        if (k > W.longest) W.longest = k;
+        return;
+    }
+    if (G.ply - start > LS_PIECES) {            /* (more jumps than enemy columns: never) */
+        W.bad++;
+        return;
+    }
+    if (G.ply > start) {
+        W.mid++;
+        W.bad += ls_turns(&G) != t;             /* a turn half made is not counted */
+    }
+    lsmove l[LS_MAX_MOVES];
+    int n = ls_legal(pos(), l);
+    for (int i = 0; i < n; i++) {
+        int before = G.ply;
+        W.bad += !ls_play(&G, l[i]) || G.ply != before + 1;
+        walk(start, t);
+        W.bad += !ls_undo(&G) || G.ply != before;
+    }
+}
+
+/* a fixed game: at each turn's start every whole turn walked; then one played, move (7 * ply + 3) mod the legal
+ * count, to the game's end */
+static int fixed_game(void)
+{
+    int positions = 0;
+    while (ls_status(&G) == LS_PLAY && positions < 300) {
+        int t = ls_turns(&G), side = pos()->side;
+        positions++;
+        walk(G.ply, t);
+        do {
+            lsmove l[LS_MAX_MOVES];
+            int n = ls_legal(pos(), l);
+            ls_play(&G, l[(7u * (unsigned)G.ply + 3u) % (unsigned)n]);
+        } while (pos()->side == side);
+        W.bad += ls_turns(&G) != t + 1;
+    }
+    return positions;
+}
+
+static void test_turns_walk(void)
+{
+    memset(&W, 0, sizeof W);
+    ls_new(&G);
+    int positions = fixed_game();
+    printf("lasca turns: %d positions, %d whole turns walked (%d chains, the longest %d jumps), %d half-made turns, "
+           "ended %d at ply %d, turn %d; %d bad\n", positions, W.turns, W.chains, W.longest, W.mid,
+           (int)ls_status(&G), G.ply, ls_turns(&G), W.bad);
+    CHECK(!W.bad && positions > 20 && W.chains > 0 && W.mid > 0);
+    memset(&W, 0, sizeof W);                    /* an officer's chain of three; a ring of four */
+    setup("c3:W d4:bb f4:b f2:b g7:b", 0);
+    positions = fixed_game();
+    setup("b2:W c3:b e3:b c5:b e5:b a7:b", 0);
+    positions += fixed_game();
+    printf("lasca turns of officers: %d positions, %d whole turns walked (%d chains, the longest %d jumps), %d "
+           "half-made turns; %d bad\n", positions, W.turns, W.chains, W.longest, W.mid, W.bad);
+    CHECK(!W.bad && W.chains > 0 && W.longest >= 3 && W.mid > 0);
+}
+
+/* the turn's text: whole, or "" when it does not fit; none past the turns made */
+static void test_turn_text(void)
+{
+    char t[16] = "x";
+    setup("a1:w g1:w b2:b d4:b a7:b", 0);
+    CHECK(ls_script(&G, "a1xc3") && ls_turns(&G) == 0 && G.ply == 1);   /* half made: not counted */
+    CHECK(ls_turn_text(&G, 0, t, sizeof t) == 0 && !t[0]);
+    CHECK(ls_script(&G, "c3xe5") && ls_turns(&G) == 1 && G.ply == 2);
+    CHECK(ls_turn_text(&G, 0, t, sizeof t) == 8 && !strcmp(t, "a1xc3xe5"));
+    t[0] = 'x';
+    CHECK(ls_turn_text(&G, 0, t, 8) == 0 && !t[0]);                     /* never cut */
+    CHECK(ls_turn_text(&G, 1, t, sizeof t) == 0 && ls_turn_text(&G, -1, t, sizeof t) == 0 && !t[0]);
+    CHECK(ls_turn_text(&G, 0, NULL, 8) == 0);
+    setup("c5:w d6:b f6:b a1:b", 0);            /* a crowning ends the capture: a turn of one jump */
+    CHECK(ls_script(&G, "c5xe7") && ls_turns(&G) == 1 && ls_turn_text(&G, 0, t, sizeof t) == 5 && !strcmp(t, "c5xe7"));
+    ls_new(&G);
+    CHECK(ls_script(&G, "c3-d4 e5xc3 b2xd4") && ls_turns(&G) == 3);
+    CHECK(ls_turn_text(&G, 0, t, sizeof t) == 5 && !strcmp(t, "c3-d4"));
+    CHECK(ls_turn_text(&G, 1, t, sizeof t) == 5 && !strcmp(t, "e5xc3"));
+    CHECK(ls_turn_text(&G, 2, t, sizeof t) == 5 && !strcmp(t, "b2xd4"));
+}
+
+/* a refused line leaves nothing: the game as it was, plies() and the count too */
+static int refused(const char *s)
+{
+    lspos was = *pos();
+    int ply = G.ply, turns = ls_turns(&G);
+    return !take(s) && G.ply == ply && ls_turns(&G) == turns && same(pos(), &was);
+}
+
+/* the reader's lenient forms (ls_script takes each, the round trip refuses it), a word stopping short, a later step
+ * not legal, two turns in one, a 63-character word ending mid-square */
+static void test_lenient(void)
+{
+    ls_new(&G);
+    CHECK(refused("c3d4") && refused("c3xd4") && refused("c3-d4 ") && refused(" c3-d4"));
+    CHECK(refused("c3-d4-e5") && refused("c3-d4 e5-f4") && refused("c3-d4x") && refused("c3-d4-"));
+    CHECK(refused("c3-") && refused("c3") && refused("C3-D4") && refused("c3-c4") && refused("e5-f4"));
+    CHECK(take("c3-d4") && G.ply == 1 && ls_turns(&G) == 1);
+    setup("c3:w d4:b g7:b", 0);
+    CHECK(refused("c3-e5") && refused("c3e5") && refused("c3xe5 ") && take("c3xe5") && is("e5", "wb"));
+    setup("a1:w g1:w b2:b d4:b a7:b", 0);
+    CHECK(refused("a1-c3") && refused("a1c3") && refused("a1xc3") && refused("a1xc3-e5") && refused("a1c3e5"));
+    CHECK(refused("a1-c3-e5") && refused("a1-c3xe5") && refused("a1xc3xe5 ") && refused("a1xc3xe5xc3"));
+    CHECK(refused("a1xc3xa1") && refused("a1xc3xe5 a7-b6") && refused("a1xc3xe5a7-b6"));
+    CHECK(take("a1xc3xe5") && G.ply == 2 && ls_turns(&G) == 1 && pos()->side == 1);
+    char word[REMOTE_MOVE_MAX + 1];
+    int k = snprintf(word, sizeof word, "a1xc3xe5");
+    while (k < REMOTE_MOVE_MAX - 1) k += snprintf(word + k, sizeof word - (size_t)k, "xc3xe5");
+    word[REMOTE_MOVE_MAX - 1] = 'x';
+    word[REMOTE_MOVE_MAX] = 0;
+    setup("a1:w g1:w b2:b d4:b a7:b", 0);
+    CHECK(strlen(word) == REMOTE_MOVE_MAX && refused(word) && G.ply == 0);
+}
+
 int main(void)
 {
     test_board();
@@ -195,6 +381,9 @@ int main(void)
     test_crowning();
     test_ends();
     test_game();
+    test_turn_text();
+    test_turns_walk();
+    test_lenient();
     printf("lasca: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

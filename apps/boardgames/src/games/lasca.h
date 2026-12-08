@@ -80,6 +80,10 @@ int  ls_undo(lsgame *g);                        /* 0: nothing to undo */
 /* LS_STUCK: the player to move cannot move and lost; LS_REPETITION, LS_QUIET_DRAW: a draw */
 lsstatus ls_status(const lsgame *g);
 int  ls_script(lsgame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+int  ls_turns(const lsgame *g);                 /* the whole turns made (a chain is one; one still going on is not) */
+/* turn t of g (0 .. ls_turns - 1) written whole as the bot writes it ("c3-d4", "c3xe5xc7"): its length; 0 (and ""
+ * when cap > 0): no such turn, or it does not fit in cap (a turn is never cut) */
+int  ls_turn_text(const lsgame *g, int t, char *out, int cap);
 #define ls_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (lasca_bot.c, bots.h), and what the screen (lasca.c) gives it; a headless test defines those two */

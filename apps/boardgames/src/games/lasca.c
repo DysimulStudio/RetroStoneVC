@@ -107,6 +107,17 @@ static int script(const char *s)
     return ok;
 }
 
+/* the whole turns since the start in that notation, as the bot writes them (ls_turn_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    int n = ls_turns(&G);
+    if (move && i >= 0 && i < n) ls_turn_text(&G, i, move, cap);
+    return n;
+}
+
+/* the rules' moves since the start (a jump of a chain each), each one undo() takes back: game.plies */
+static int plies(void) { return G.ply; }
+
 /* ---- the bot (lasca_bot.c) --------------------------------------------------------------------------------------- */
 const lsgame *lasca_live(void) { return &G; }
 
@@ -326,6 +337,6 @@ static const game lasca_game = {
     .id = "lasca", .order = 25, .variants = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history, .plies = plies,
 };
 REGISTER_GAME(lasca_game)
