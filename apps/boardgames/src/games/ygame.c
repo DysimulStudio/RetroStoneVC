@@ -109,6 +109,14 @@ static int script(const char *s)
     return yg_script(&G, s);
 }
 
+/* the moves since the start in that notation, a cell ("c4") or "swap", as the bot writes them (yg_name):
+ * game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.nmoves) yg_name(G.move[i], move, cap);
+    return G.nmoves;
+}
+
 /* ---- the geometry ------------------------------------------------------------------------------------------------ */
 /* the outline of the triangle and its band (cells, from its centre, y down): the corners cut across */
 static int outline(int n, float pt[6][2])
@@ -516,6 +524,6 @@ static const game ygame_game = {
     .id = "ygame", .order = 101, .variants = 3, .variant_first = 1,   /* (13 first) */
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .script = script, .busy = busy, .fill = 1,
+    .script = script, .busy = busy, .fill = 1, .history = history,
 };
 REGISTER_GAME(ygame_game)

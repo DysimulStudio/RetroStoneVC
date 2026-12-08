@@ -88,6 +88,139 @@ static int roll(int n)
     return (int)((rng >> 8) % (unsigned)n);
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (ygame.c: yg_name of that move) writes the same text back. The shell's two readers: script() (a
+ * game's moves at its start: yg_script) and ygame_show() (the bot's play: in play), copied from ygame.c (SDL there). */
+static int read_show(ygame *g, const char *move)
+{
+    int len, m = yg_cell(g->n, move, &len);
+    if (g->winner >= 0 || m == YG_NONE || move[len]) return 0;
+    if (m == YG_SWAP ? !yg_can_swap(g) : !yg_legal(g, m)) return 0;
+    return m == YG_SWAP ? yg_swap(g) : yg_play(g, m);
+}
+
+/* s read on g (show: by ygame_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(ygame *g, int show, const char *s, int *played)
+{
+    char in[24] = {0}, m[8] = "";               /* yg_cell reads a cell's second character before the first is
+                                                 * judged: a zeroed block, as the shell's MOVE is never empty */
+    *played = 0;
+    if (strlen(s) >= 16) return 0;
+    memcpy(in, s, strlen(s));
+    int before = g->nmoves, ok = show ? read_show(g, in) : yg_script(g, in);
+    *played = g->nmoves - before;
+    if (ok && *played == 1) yg_name(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const ygame *a, const ygame *b)
+{
+    return a->n == b->n && a->nmoves == b->nmoves && a->winner == b->winner &&
+           !memcmp(a->cell, b->cell, sizeof a->cell) && !memcmp(a->move, b->move, sizeof(int) * (size_t)a->nmoves);
+}
+
+/* g's move m (a cell or YG_SWAP) by its text, read by both readers: exactly that move, taken, and taken back after */
+static int trips_to(ygame *g, int m)
+{
+    char t[8];
+    ygame want = *g;
+    if (!(m == YG_SWAP ? yg_swap(&want) : yg_play(&want, m))) return 0;
+    int len = yg_name(m, t, sizeof t);
+    if (len < 2 || len > 4) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->nmoves, played, ok = trip(g, show, t, &played);
+        int good = ok && g->move[before] == m && same(g, &want);
+        while (played-- > 0) yg_undo(g);
+        if (!good || g->nmoves != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game on a board of side n from the start, the swap at move 2 if `swap`, else the move (7 * moves + 3) mod
+ * the count of the empty cells and the swap; at every position every empty cell's text and the swap's (when it may
+ * be played) read back by both readers to exactly that move, and the swap refused when it may not. The moves
+ * checked, or -1; *tens: the cells among them with a row of two digits */
+static int round_trips(int n, int swap, int *positions, int *tens)
+{
+    int checked = 0, cells = yg_count(n), played;
+    yg_new(&G, n);
+    *positions = *tens = 0;
+    while (G.winner < 0 && G.nmoves < cells + 1) {
+        int empty[YG_CELLS], k = 0, can = yg_can_swap(&G);
+        (*positions)++;
+        for (int c = 0; c < cells; c++)
+            if (G.cell[c] == YG_EMPTY) empty[k++] = c;
+        for (int i = 0; i < k; i++, checked += 2) {
+            if (!trips_to(&G, empty[i])) return -1;
+            *tens += yg_row(empty[i]) >= 9;
+        }
+        if (can && !trips_to(&G, YG_SWAP)) return -1;
+        if (!can && (trip(&G, 0, "swap", &played) || played || trip(&G, 1, "swap", &played) || played)) return -1;
+        checked += 2 * can;
+        int pick = swap && can ? k : (int)((7u * (unsigned)G.nmoves + 3u) % (unsigned)(k + can));
+        if (!(pick == k ? yg_swap(&G) : yg_play(&G, empty[pick]))) return -1;
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on the game as it is: 1 when
+ * it is so, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1;
+    ygame was = G;
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) yg_undo(&G);
+        all &= same(&G, &was);
+    }
+    return all;
+}
+
+/* the notation's round trip on every board; the swap at move 2 only; the readers' lenient forms */
+static void notation(void)
+{
+    static const int SIZES[3] = {9, 13, 19};
+    for (int v = 0; v < 3; v++) {
+        int positions, tens, moves = round_trips(SIZES[v], v == 0, &positions, &tens);
+        printf("ygame round trip, board %d: %d positions, %d moves read back, %d with a row of two digits, won by %d "
+               "at move %d%s\n", SIZES[v], positions, moves, tens, G.winner, G.nmoves,
+               G.move[1] == YG_SWAP ? ", swapped" : "");
+        CHECK(moves > 0 && positions > 10 && G.winner >= 0 && (v || G.move[1] == YG_SWAP) && (!v || tens > 0));
+    }
+
+    /* the sent forms, by both readers: a cell, the swap as move 2 */
+    int played;
+    yg_new(&G, 9);
+    CHECK(trip(&G, 1, "e5", &played) && trip(&G, 0, "swap", &played) && trip(&G, 1, "a1", &played) && G.nmoves == 3);
+    yg_new(&G, 13);
+    CHECK(trip(&G, 0, "m13", &played) && trip(&G, 1, "swap", &played) && trip(&G, 0, "a10", &played));
+
+    /* the readers' lenient forms: both take a row written with leading zeros ("a01", "a001"); script() reads two
+     * moves with or without a space between, leaves spaces around a move, and plays a move before failing on what
+     * follows it. None round-trips. */
+    yg_new(&G, 9);
+    CHECK(refused("a01", 0) && refused("a001", 0) && refused("e05", 0) && refused("a1 ", 1) && refused(" a1", 1));
+    CHECK(refused("a1 b2", 2) && refused("a1b2", 2) && refused("a1swap", 2) && refused("a1x", 1));
+    CHECK(refused("a1 a1", 1) && refused("a1-", 1));
+    /* the swap as move 1 or 3, a cell off a 9-side board, not a move: refused, nothing played */
+    CHECK(refused("swap", 0) && refused("a10", 0) && refused("j9", 0) && refused("b1", 0) && refused("a0", 0));
+    CHECK(refused("a0001", 0) && refused("A1", 0) && refused("a", 0) && refused("", 0) && refused("SWAP", 0));
+    CHECK(refused("swa", 0) && refused("-a1", 0));
+    yg_script(&G, "e5");
+    CHECK(refused("swapx", 1) && refused("swap ", 1) && refused("swapa1", 2) && refused("swapswap", 1));
+    CHECK(refused("e5", 0) && refused("e05", 0));
+    yg_script(&G, "a1");
+    CHECK(refused("swap", 0) && G.nmoves == 2);
+    yg_script(&G, "b2");
+    CHECK(refused("swap", 0) && G.nmoves == 3);
+    fresh(9, "a1 c3 a2 c4 a3 c5 a4 c6 a5 c7 a6 c8 a7 c9 a8 d9 a9");   /* the game over: nothing read */
+    CHECK(G.winner == 0 && refused("e9", 0) && refused("e5", 0));
+}
+
 int main(void)
 {
     /* notation: the letter in the row, the row from the apex */
@@ -197,6 +330,8 @@ int main(void)
         CHECK(reduce(G.cell, n) == w && has_y(w) && !has_y(1 - w));
     }
     CHECK(full_wins < 600);                     /* most games end before the board is full */
+
+    notation();
 
     printf("ygame: %d checks, %d failed\n", checks, fails);
     return fails != 0;
