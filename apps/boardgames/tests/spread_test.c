@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "games/spread.h"
+#include "remote.h"
 
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -164,9 +165,9 @@ static int read_show(spdgame *g, const char *move)
  * played, taken or not (the shell takes a refused text's moves back; the caller here) */
 static int trip(spdgame *g, int show, const char *s, int *played)
 {
-    char in[24] = {0}, m[8] = "";
+    char in[REMOTE_MOVE_MAX + 3] = {0}, m[8] = "";
     *played = 0;
-    if (strlen(s) >= 16) return 0;
+    if (strlen(s) > REMOTE_MOVE_MAX) return 0;
     memcpy(in, s, strlen(s));
     int before = g->ply, ok = show ? read_show(g, in) : spd_script(g, in);
     *played = g->ply - before;
@@ -275,6 +276,31 @@ static void test_notation(void)
     CHECK(spd_status(&G) != SPD_PLAY && refused("a1b2", 0) && refused("a1c3", 0) && G.ply == 0);
 }
 
+/* a move from another device, at the last of the remote seat's line slots (remote.h), filled as remote_parse_in()
+ * fills one: fifteen legal moves and a lone cell (62 characters: script() looks one byte past the terminator for a
+ * second cell), or a cell and a letter (63). Read clean, refused, nothing of it kept. */
+static remote_line slots[REMOTE_LINES_MAX];
+
+static void test_remote_room(void)
+{
+    static const char *const text[2] = {
+        "a1b1a7b7a1a2a7a6a1b2a7b6b1c1b7c7b2c2b6c6c1d1c7d7c2d2c6d6d1e1a1",
+        "a1b1a7b7a1a2a7a6a1b2a7b6b1c1b7c7b2c2b6c6c1d1c7d7c2d2c6d6d1e1a1b",
+    };
+    remote_line *l = &slots[REMOTE_LINES_MAX - 1];
+    CHECK(sizeof l->move >= REMOTE_MOVE_MAX + 3);
+    for (int i = 0; i < 2; i++) {
+        CHECK(strlen(text[i]) == (size_t)REMOTE_MOVE_MAX - 1 + (size_t)i);
+        memset(l->move, 0, sizeof l->move);
+        memcpy(l->move, text[i], strlen(text[i]));
+        spd_new(&G, 0);
+        CHECK(!spd_script(&G, l->move) && G.ply == 15);   /* the fifteen played, then refused at the end */
+        while (spd_undo(&G)) {}
+        CHECK(!read_show(&G, l->move) && G.ply == 0);
+        CHECK(refused(text[i], 15) && G.ply == 0);
+    }
+}
+
 int main(void)
 {
     test_start();
@@ -282,6 +308,7 @@ int main(void)
     test_end();
     test_random();
     test_notation();
+    test_remote_room();
     printf("spread: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

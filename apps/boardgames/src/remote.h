@@ -46,7 +46,7 @@ typedef struct {
 
 typedef struct {
     int n, seat;
-    char move[REMOTE_MOVE_MAX + 1];             /* NUL-terminated */
+    char move[REMOTE_MOVE_MAX + 3];             /* NUL-terminated; a game's reader may look 2 bytes past it */
 } remote_line;
 
 /* 1: s[0..len) is a folder's name (exactly 16 of a-z 0-9) */

@@ -144,8 +144,8 @@ int remote_parse_in(const char *buf, size_t len, int seats, remote_line *lines, 
             !remote_move_ok(s2 + 1, ml)) return -1;
         lines[k].n = (int)n;
         lines[k].seat = (int)seat;
+        memset(lines[k].move, 0, sizeof lines[k].move);   /* the bytes past the terminator too (remote.h) */
         memcpy(lines[k].move, s2 + 1, ml);
-        lines[k].move[ml] = 0;
         k++;
         p = e + 1;
     }

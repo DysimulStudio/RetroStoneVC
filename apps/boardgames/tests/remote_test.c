@@ -753,6 +753,41 @@ static void draughts_routes(void)
     CHECK(n == 2 && r == 1);
 }
 
+/* ---- room after a move's text: a game's reader may look up to two bytes past the terminator (rithmomachia's script()
+ * on a text ending in a lone square, spread's one byte); in the line slot those bytes are zeros, whatever the slot
+ * held before, at the first slot and the last (the readers' side: tests/rithmomachia_test.c, tests/spread_test.c) */
+static int zeros_after(const remote_line *l, const char *text)
+{
+    size_t n = strlen(text);
+    if (strcmp(l->move, text)) return 0;
+    for (size_t i = n; i < sizeof l->move; i++)
+        if (l->move[i]) return 0;
+    return 1;
+}
+
+static void room(void)
+{
+    static const char *const texts[] = {
+        "c4d5c13d12f4e5f13e12d5c6d12c11e5f6e12f11c6d7c11d10f6e7d10e11h16",   /* rithmomachia: 12 moves, a square */
+        "a1b1a7b7a1a2a7a6a1b2a7b6b1c1b7c7b2c2b6c6c1d1c7d7c2d2c6d6d1e1a1b",   /* spread: 15 moves, a cell, a letter */
+        "a1b1a7b7a1a2a7a6a1b2a7b6b1c1b7c7b2c2b6c6c1d1c7d7c2d2c6d6d1e1a1",    /* spread: 15 moves, a cell */
+    };
+    int bad, last = REMOTE_LINES_MAX - 1;
+    CHECK(sizeof L[0].move == (size_t)REMOTE_MOVE_MAX + 3);
+    for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
+        CHECK(strlen(texts[i]) + 1 >= (size_t)REMOTE_MOVE_MAX && strlen(texts[i]) <= (size_t)REMOTE_MOVE_MAX);
+        CHECK(remote_move_ok(texts[i], strlen(texts[i])));
+        memset(L, 0xff, sizeof L);
+        size_t k = (size_t)sprintf(big, "1 0 %s\n", texts[i]);
+        CHECK(in_n(big, k, 2, REMOTE_LINES_MAX, &bad) == 1 && zeros_after(&L[0], texts[i]));
+        memset(L, 0xff, sizeof L);
+        k = lines(last);
+        k += (size_t)sprintf(big + k, "%d %d %s\n", last + 1, last % 2, texts[i]);
+        CHECK(in_n(big, k, 2, REMOTE_LINES_MAX, &bad) == REMOTE_LINES_MAX && zeros_after(&L[last], texts[i]) &&
+              zeros_after(&L[0], "e2e4"));
+    }
+}
+
 int main(void)
 {
     parsers();
@@ -762,6 +797,7 @@ int main(void)
     shapes();
     files();
     draughts_routes();
+    room();
     printf("remote: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

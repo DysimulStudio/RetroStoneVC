@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "games/rithmomachia.h"
+#include "remote.h"
 
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -285,9 +286,9 @@ static int read_show(rhmgame *g, const char *move)
  * it played, taken or not (the shell takes a refused text's moves back; the caller here) */
 static int trip(rhmgame *g, int show, const char *s, int *played)
 {
-    char in[24] = {0}, m[8] = "";
+    char in[REMOTE_MOVE_MAX + 3] = {0}, m[8] = "";
     *played = 0;
-    if (strlen(s) >= 16) return 0;
+    if (strlen(s) > REMOTE_MOVE_MAX) return 0;
     memcpy(in, s, strlen(s));
     int before = g->ply, ok = show ? read_show(g, in) : rhm_script(g, in);
     *played = g->ply - before;
@@ -404,6 +405,25 @@ static void test_notation(void)
     CHECK(rhm_status(&G) == RHM_DRAW && refused("a1b2", 0) && G.ply == 0);
 }
 
+/* a move from another device, at the last of the remote seat's line slots (remote.h), filled as remote_parse_in()
+ * fills one: 63 characters, twelve legal moves and a lone square, so script() looks for a second square past the
+ * terminator. Read clean, refused, nothing of it kept. */
+static remote_line slots[REMOTE_LINES_MAX];
+
+static void test_remote_room(void)
+{
+    static const char text[] = "c4d5c13d12f4e5f13e12d5c6d12c11e5f6e12f11c6d7c11d10f6e7d10e11h16";
+    remote_line *l = &slots[REMOTE_LINES_MAX - 1];
+    CHECK(strlen(text) == REMOTE_MOVE_MAX && sizeof l->move >= REMOTE_MOVE_MAX + 3);
+    memset(l->move, 0, sizeof l->move);
+    memcpy(l->move, text, strlen(text));
+    rhm_new(&G, 0);
+    CHECK(!rhm_script(&G, l->move) && G.ply == 12);   /* the twelve played, then refused at the lone square */
+    while (rhm_undo(&G)) {}
+    CHECK(!read_show(&G, l->move) && G.ply == 0);
+    CHECK(refused(text, 12) && G.ply == 0);
+}
+
 int main(void)
 {
     test_layout();
@@ -414,6 +434,7 @@ int main(void)
     test_end();
     test_random();
     test_notation();
+    test_remote_room();
     printf("rithmomachia: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
