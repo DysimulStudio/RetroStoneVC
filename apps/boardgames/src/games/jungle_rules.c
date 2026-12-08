@@ -153,3 +153,16 @@ int jg_script(jggame *g, const char *s)
     }
     return 1;
 }
+
+int jg_move_text(jgmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 5 || m.from < 0 || m.from >= JG_SQUARES || m.to < 0 || m.to >= JG_SQUARES) return 0;
+    out[0] = (char)('a' + JG_FILE(m.from));
+    out[1] = (char)('1' + JG_ROW(m.from));
+    out[2] = (char)('a' + JG_FILE(m.to));
+    out[3] = (char)('1' + JG_ROW(m.to));
+    out[4] = 0;
+    return 4;
+}

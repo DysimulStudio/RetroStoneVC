@@ -73,6 +73,9 @@ int  jg_undo(jggame *g);                        /* 0: nothing to undo */
  * JS_REPETITION, JS_QUIET: a draw */
 jgstatus jg_status(const jggame *g);
 int  jg_script(jggame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* m written as the bot writes it, its two squares ("a3a4"): its length; 0 (and "" when cap > 0): not a move, or
+ * cap < 5 */
+int  jg_move_text(jgmove m, char *out, int cap);
 #define jg_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (jungle_bot.c, bots.h): the game on the screen, read-only, and one move ("a3a4") played as if tapped

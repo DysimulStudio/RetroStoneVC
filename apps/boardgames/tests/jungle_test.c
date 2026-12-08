@@ -176,6 +176,150 @@ static void test_undo(void)
     CHECK(!jg_script(&G, "a3b4") && !jg_script(&G, "a3a5") && !jg_script(&G, "a3"));
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (jungle.c: jg_move_text of that move) writes the same text back. The shell's two readers: script()
+ * (a game's moves at its start: jg_script) and jungle_show() (the bot's play: in play), copied from jungle.c (SDL
+ * there). */
+static int read_show(jggame *g, const char *move)
+{
+    jgmove l[JG_MAX_MOVES];
+    int n = jg_legal(jg_pos(g), l), a = move ? jg_square(move) : -1, b = a >= 0 ? jg_square(move + 2) : -1, k = -1;
+    for (int i = 0; b >= 0 && i < n; i++)
+        if (l[i].from == a && l[i].to == b) { k = i; break; }
+    if (k < 0 || move[4] || jg_status(g) != JS_PLAY) return 0;
+    jg_play(g, l[k]);
+    return 1;
+}
+
+/* s read on g (show: by jungle_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(jggame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, ok = show ? read_show(g, s) : jg_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (ok && *played == 1) jg_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const jgpos *a, const jgpos *b)
+{
+    return !memcmp(a->sq, b->sq, sizeof a->sq) && a->side == b->side && a->left[0] == b->left[0] &&
+           a->left[1] == b->left[1] && a->quiet == b->quiet;
+}
+
+/* g's move m by its text, read by both readers: exactly that move, taken, and taken back after */
+static int trips_to(jggame *g, jgmove m)
+{
+    char t[8];
+    jgpos want = *jg_pos(g);
+    jg_make(&want, m);
+    if (jg_move_text(m, t, sizeof t) != 4) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, ok = trip(g, show, t, &played);
+        jgmove got = g->move[before];
+        int good = ok && got.from == m.from && got.to == m.to && got.taken == m.taken && same(jg_pos(g), &want);
+        while (played-- > 0) jg_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+static int is_jump(jgmove m)
+{
+    int d = m.to > m.from ? m.to - m.from : m.from - m.to;
+    return d != 1 && d != JG_W;
+}
+
+/* a fixed game from the start, move (7 * ply + 3) mod the legal count, to its end or `plies`; at every position every
+ * legal move's text read back by both readers to exactly that move. The moves checked, or -1; *jumps, *takes: the
+ * jumps across the water and the captures among them */
+static int round_trips(int plies, int *positions, int *jumps, int *takes)
+{
+    int checked = 0;
+    jg_new(&G);
+    *positions = *jumps = *takes = 0;
+    while (G.ply < plies && jg_status(&G) == JS_PLAY) {
+        jgmove m[JG_MAX_MOVES];
+        int n = jg_legal(pos(), m);
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2) {
+            if (!trips_to(&G, m[i])) return -1;
+            *jumps += is_jump(m[i]);
+            *takes += m[i].taken != 0;
+        }
+        jg_play(&G, m[(7u * (unsigned)G.ply + 3u) % (unsigned)n]);
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on the game as it is: 1 when
+ * it is so, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1, ply = G.ply;
+    jgpos was = *pos();
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) jg_undo(&G);
+        all &= G.ply == ply && same(pos(), &was);
+    }
+    return all;
+}
+
+/* the notation: a move's two squares, a jump's too; none for a square off the board or no room */
+static void test_notation(void)
+{
+    char t[8] = "x";
+    CHECK(jg_move_text((jgmove){(int8_t)jg_square("a3"), (int8_t)jg_square("a4"), 0}, t, sizeof t) == 4 &&
+          !strcmp(t, "a3a4"));
+    CHECK(jg_move_text((jgmove){(int8_t)jg_square("b3"), (int8_t)jg_square("b7"), 0}, t, 5) == 4 &&
+          !strcmp(t, "b3b7"));
+    CHECK(jg_move_text((jgmove){(int8_t)jg_square("g9"), (int8_t)jg_square("a1"), JG_PC(0, JG_TIGER)}, t, 5) == 4 &&
+          !strcmp(t, "g9a1"));
+    CHECK(jg_move_text((jgmove){JG_SQUARES, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(jg_move_text((jgmove){0, JG_SQUARES, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(jg_move_text((jgmove){-1, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(jg_move_text((jgmove){0, -1, 0}, t, sizeof t) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(jg_move_text((jgmove){0, 1, 0}, t, 4) == 0 && !t[0] && jg_move_text((jgmove){0, 1, 0}, NULL, 8) == 0);
+
+    /* the round trip over every legal move of every position of a fixed game */
+    int positions, jumps, takes, moves = round_trips(JG_MAX_PLY, &positions, &jumps, &takes);
+    printf("jungle round trip: %d positions, %d moves read back, %d jumps and %d captures among them, ended %d at "
+           "ply %d\n", positions, moves, jumps, takes, (int)jg_status(&G), G.ply);
+    CHECK(moves > 0 && positions > 40 && jumps > 0 && takes > 0);
+
+    /* the sent form, taken by both readers; a jump's too; none once the game is over */
+    {
+        int played;
+        jg_new(&G);
+        CHECK(trip(&G, 0, "a3a4", &played) && played == 1 && trip(&G, 1, "a7a6", &played) && played == 1);
+        setup("0L b3 0T a5 1E g9", 0);
+        CHECK(trip(&G, 1, "b3b7", &played) && at("b7") == JG_PC(0, JG_LION));
+        setup("0D d8 1C a5 1R a6", 0);
+        CHECK(trip(&G, 1, "d8d9", &played) && jg_status(&G) == JS_DEN && refused("a5a4", 0));
+    }
+
+    /* the readers' lenient forms: script() takes a move written "a3-a4" or "a3xa4", a capture or not, reads two moves
+     * with a space between, leaves spaces around a move, and plays a move before failing on what follows it;
+     * jungle_show() takes four characters only. None round-trips. */
+    jg_new(&G);
+    CHECK(refused("a3-a4", 0) && refused("a3xa4", 0) && refused("a3a4 ", 1) && refused(" a3a4", 1));
+    CHECK(refused("a3a4 a7a6", 2) && refused("a3a4 zz", 1) && refused("a3a4 a3a4", 1));
+    CHECK(refused("a3a4-", 0) && refused("a3--a4", 0) && refused("a3a4a7a6", 0) && refused("a3:a4", 0));
+    CHECK(refused("A3A4", 0) && refused("a0a1", 0) && refused("h1h2", 0) && refused("a3a5", 0) && refused("a3", 0));
+    CHECK(refused("a3a", 0) && refused("", 0) && refused("a7a6", 0) && refused("d1d2", 0));
+    setup("0L b3 0T a5 1E g9", 0);
+    CHECK(refused("b3-b7", 0) && refused("b3xb7", 0) && refused("b3b5", 0));
+    setup("0T d4 1P d5 0R a1", 0);
+    CHECK(refused("d4xd5", 0) && refused("d4-d5", 0) && G.ply == 0);
+    int played;
+    CHECK(trip(&G, 1, "d4d5", &played) && played == 1 && pos()->left[1] == 0);
+}
+
 int main(void)
 {
     test_board();
@@ -187,6 +331,7 @@ int main(void)
     test_ends();
     test_draws();
     test_undo();
+    test_notation();
     printf("jungle: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
