@@ -58,6 +58,9 @@ int  spd_status(const spdgame *g);              /* SPD_* */
 int  spd_filler(const spdgame *g);
 int  spd_score(const spdgame *g, int player);   /* the pieces, and the empty cells for the filler */
 int  spd_script(spdgame *g, const char *s);     /* "a1b2 g1f3": 0 at the first that is not legal */
+/* m written as the bot writes it, its two cells ("a1b2"): its length; 0 (and "" when cap > 0): not a move, or
+ * cap < 5 */
+int  spd_move_text(spdmove m, char *out, int cap);
 #define spd_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (spread_bot.c, bots.h) */

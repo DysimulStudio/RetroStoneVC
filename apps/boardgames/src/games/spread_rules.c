@@ -156,3 +156,16 @@ int spd_script(spdgame *g, const char *s)
     }
     return 1;
 }
+
+int spd_move_text(spdmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 5 || m.from >= SPD_CELLS || m.to >= SPD_CELLS) return 0;
+    out[0] = (char)('a' + m.from % SPD_N);
+    out[1] = (char)('1' + m.from / SPD_N);
+    out[2] = (char)('a' + m.to % SPD_N);
+    out[3] = (char)('1' + m.to / SPD_N);
+    out[4] = 0;
+    return 4;
+}

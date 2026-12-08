@@ -102,6 +102,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, two cells each, as the bot writes them (spd_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) spd_move_text(G.move[i], move, cap);
+    return G.ply;
+}
+
 /* the bot's side (spread_bot.c): the game to copy, and its move played as a tap plays it */
 const spdgame *spread_live(void) { return &G; }
 
@@ -376,6 +383,6 @@ static const game spread_game = {
     .id = "spread", .order = 260, .variants = SPD_BOARDS,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(spread_game)

@@ -144,12 +144,144 @@ static void test_random(void)
            ends[SPD_DRAW], longest);
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (spread.c: spd_move_text of that move) writes the same text back. The shell's two readers: script()
+ * (a game's moves at its start: spd_script) and spread_show() (the bot's play: in play), copied from spread.c (SDL
+ * there). Both read a cell's two characters before looking at the first: each text is read from a zeroed block, as
+ * the shell's MOVE is never shorter than a character. */
+static int read_show(spdgame *g, const char *move)
+{
+    static spdmove l[SPD_MAX_MOVES];
+    int n = spd_legal(spd_pos(g), l), a = spd_cell(move), b = a < 0 || !move[1] ? -1 : spd_cell(move + 2), k = -1;
+    for (int i = 0; b >= 0 && !move[4] && i < n; i++)
+        if (l[i].from == a && l[i].to == b) { k = i; break; }
+    if (k < 0) return 0;
+    spd_play(g, (spdmove){(uint8_t)a, (uint8_t)b});   /* as spread_show(): not played once the game is over */
+    return 1;
+}
+
+/* s read on g (show: by spread_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(spdgame *g, int show, const char *s, int *played)
+{
+    char in[24] = {0}, m[8] = "";
+    *played = 0;
+    if (strlen(s) >= 16) return 0;
+    memcpy(in, s, strlen(s));
+    int before = g->ply, ok = show ? read_show(g, in) : spd_script(g, in);
+    *played = g->ply - before;
+    if (ok && *played == 1) spd_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const spdpos *a, const spdpos *b)
+{
+    return !memcmp(a->c, b->c, sizeof a->c) && a->side == b->side && a->idle == b->idle;
+}
+
+/* g's move m by its text, read by both readers: exactly that move, taken, and taken back after */
+static int trips_to(spdgame *g, spdmove m)
+{
+    char t[8];
+    spdpos want = *spd_pos(g);
+    spd_make(&want, m);
+    if (spd_move_text(m, t, sizeof t) != 4) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, ok = trip(g, show, t, &played);
+        spdmove got = g->move[before];
+        int good = ok && got.from == m.from && got.to == m.to && same(spd_pos(g), &want);
+        while (played-- > 0) spd_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game on board b from the start, move (7 * ply + 3) mod the legal count, to its end; at every position every
+ * legal move's text read back by both readers to exactly that move. The moves checked, or -1; *jumps: the jumps
+ * among them */
+static int round_trips(int b, int *positions, int *jumps)
+{
+    static spdmove m[SPD_MAX_MOVES];
+    int checked = 0;
+    spd_new(&G, b);
+    *positions = *jumps = 0;
+    while (spd_status(&G) == SPD_PLAY) {
+        int n = spd_legal(spd_pos(&G), m);
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2) {
+            if (!trips_to(&G, m[i])) return -1;
+            *jumps += spd_dist(m[i].from, m[i].to) == 2;
+        }
+        if (!spd_play(&G, m[(7u * (unsigned)G.ply + 3u) % (unsigned)n])) return -1;
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on the game as it is: 1 when
+ * it is so, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1, ply = G.ply;
+    spdpos was = *spd_pos(&G);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) spd_undo(&G);
+        all &= G.ply == ply && same(spd_pos(&G), &was);
+    }
+    return all;
+}
+
+/* the notation: a move's two cells; none off the board, no room */
+static void test_notation(void)
+{
+    char t[8] = "x";
+    CHECK(spd_move_text((spdmove){(uint8_t)spd_cell("a1"), (uint8_t)spd_cell("b2")}, t, sizeof t) == 4 &&
+          !strcmp(t, "a1b2"));
+    CHECK(spd_move_text((spdmove){(uint8_t)spd_cell("g7"), (uint8_t)spd_cell("e5")}, t, 5) == 4 && !strcmp(t, "g7e5"));
+    CHECK(spd_move_text((spdmove){SPD_CELLS, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(spd_move_text((spdmove){0, SPD_CELLS}, t, sizeof t) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(spd_move_text((spdmove){0, 8}, t, 4) == 0 && !t[0] && spd_move_text((spdmove){0, 8}, NULL, 8) == 0);
+
+    /* the round trip over every legal move of every position of a fixed game, on each board */
+    for (int b = 0; b < SPD_BOARDS; b++) {
+        int positions, jumps, moves = round_trips(b, &positions, &jumps);
+        printf("spread round trip, board %d: %d positions, %d moves read back, %d jumps among them, ended %d at "
+               "ply %d\n", b, positions, moves, jumps, spd_status(&G), G.ply);
+        CHECK(moves > 0 && positions > 20 && jumps > 0);
+    }
+
+    /* the sent forms, taken by both readers: a clone, a jump; a clone written from either of two pieces of the mover
+     * is two moves, each read back as itself */
+    int played;
+    spd_new(&G, 0);
+    CHECK(trip(&G, 0, "a1b2", &played) && trip(&G, 1, "g1e3", &played) && G.ply == 2);
+    CHECK(trip(&G, 1, "b2c3", &played) && G.move[2].from == spd_cell("b2") && spd_undo(&G));
+    CHECK(trip(&G, 0, "a1c3", &played) && G.move[2].from == spd_cell("a1") && at("a1") == SPD_EMPTY && spd_undo(&G));
+
+    /* the readers' lenient forms: script() reads two moves with or without a space between, leaves spaces around a
+     * move, and plays a move before failing on what follows it; spread_show() takes four characters only. None
+     * round-trips. A move written with a dash or an x ("a1-b2", "a1xb2") is read by neither. */
+    spd_new(&G, 0);
+    CHECK(refused("a1b2 ", 1) && refused(" a1b2", 1) && refused("a1b2 g1f2", 2) && refused("a1b2g1f2", 2));
+    CHECK(refused("a1b2x", 1) && refused("a1b2c", 1) && refused("a1b2 a1b2", 1) && refused("a1b2-", 1));
+    CHECK(refused("a1-b2", 0) && refused("a1xb2", 0) && refused("A1B2", 0) && refused("a0b1", 0));
+    CHECK(refused("h1g1", 0) && refused("a1a4", 0) && refused("a1", 0) && refused("a1b", 0) && refused("", 0));
+    CHECK(refused("g1f2", 0) && refused("a1a1", 0) && refused("b2c3", 0) && refused("a1g7", 0));
+    setup("a1", "g7", "", 0);                   /* the idle count reached: the game over, nothing played */
+    G.pos[0].idle = SPD_IDLE;
+    CHECK(spd_status(&G) != SPD_PLAY && refused("a1b2", 0) && refused("a1c3", 0) && G.ply == 0);
+}
+
 int main(void)
 {
     test_start();
     test_moves();
     test_end();
     test_random();
+    test_notation();
     printf("spread: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
