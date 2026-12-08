@@ -112,6 +112,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, as the bot writes them (bc_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) bc_move_text(G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (baghchal_bot.c) ------------------------------------------------------------------------------------ */
 const bcgame *baghchal_live(void) { return &G; }
 
@@ -473,6 +480,6 @@ static const game baghchal_game = {
     .id = "baghchal", .order = 125, .variants = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(baghchal_game)

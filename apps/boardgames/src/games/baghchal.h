@@ -71,6 +71,9 @@ int  bc_undo(bcgame *g);                        /* 0: nothing to undo */
  * won); BS_REPETITION, BS_QUIET: a draw */
 bcstatus bc_status(const bcgame *g);
 int  bc_script(bcgame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* m written as the bot writes it ("c3" a goat set down, "a1-a2" a step, "a1xc3" a jump): its length; 0 (and "" when
+ * cap > 0): not a move, or cap < 6 */
+int  bc_move_text(bcmove m, char *out, int cap);
 #define bc_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (baghchal_bot.c, bots.h: either side), and what the screen (baghchal.c) gives it; a headless test defines

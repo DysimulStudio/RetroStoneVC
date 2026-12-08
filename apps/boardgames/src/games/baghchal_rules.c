@@ -133,3 +133,22 @@ int bc_script(bcgame *g, const char *s)
     }
     return 1;
 }
+
+int bc_move_text(bcmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 6 || m.to < 0 || m.to >= BC_POINTS || m.from < -1 || m.from >= BC_POINTS || m.over < -1 ||
+        m.over >= BC_POINTS || (m.from < 0 && m.over >= 0))
+        return 0;
+    int n = 0;
+    if (m.from >= 0) {
+        out[n++] = (char)('a' + bc_x(m.from));
+        out[n++] = (char)('1' + bc_y(m.from));
+        out[n++] = m.over >= 0 ? 'x' : '-';
+    }
+    out[n++] = (char)('a' + bc_x(m.to));
+    out[n++] = (char)('1' + bc_y(m.to));
+    out[n] = 0;
+    return n;
+}

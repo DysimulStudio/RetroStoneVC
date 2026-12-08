@@ -168,6 +168,147 @@ static void test_undo(void)
     CHECK(G.ply == 0);
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (baghchal.c: bc_move_text of that move) writes the same text back. The shell's two readers: script()
+ * (a game's moves at its start: bc_script) and baghchal_show() (the bot's play: in play), copied from baghchal.c (SDL
+ * there). */
+static int read_show(bcgame *g, const char *move)
+{
+    bcmove l[BC_MAX_MOVES];
+    int n = bc_legal(bc_pos(g), l), a = bc_point(move), b = -1, k = -1;
+    if (a >= 0 && !move[2]) {
+        for (int i = 0; i < n; i++)
+            if (l[i].from < 0 && l[i].to == a) k = i;
+    } else if (a >= 0) {
+        int sep = move[2] == '-' || move[2] == 'x';
+        b = bc_point(move + 2 + sep);
+        for (int i = 0; b >= 0 && !move[4 + sep] && i < n; i++)
+            if (l[i].from == a && l[i].to == b) { k = i; break; }
+    }
+    if (k < 0 || bc_status(g) != BS_PLAY) return 0;
+    bc_play(g, l[k]);
+    return 1;
+}
+
+/* s read on g (show: by baghchal_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(bcgame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, ok = show ? read_show(g, s) : bc_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (ok && *played == 1) bc_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const bcpos *a, const bcpos *b)
+{
+    return !memcmp(a->at, b->at, sizeof a->at) && a->side == b->side && a->placed == b->placed &&
+           a->taken == b->taken && a->quiet == b->quiet;
+}
+
+/* g's move m by its text, read by both readers: exactly that move, taken, and taken back after */
+static int trips_to(bcgame *g, bcmove m)
+{
+    char t[8];
+    bcpos want = *bc_pos(g);
+    bc_make(&want, m);
+    if (bc_move_text(m, t, sizeof t) != (m.from < 0 ? 2 : 5)) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, ok = trip(g, show, t, &played);
+        bcmove got = g->move[before];
+        int good = ok && got.from == m.from && got.to == m.to && got.over == m.over && same(bc_pos(g), &want);
+        while (played-- > 0) bc_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game from the start, move (7 * ply + 3) mod the legal count, to its end or `plies`; at every position every
+ * legal move's text read back by both readers to exactly that move. The moves checked, or -1; *jumps: the jumps
+ * among them */
+static int round_trips(int plies, int *positions, int *jumps)
+{
+    int checked = 0;
+    bc_new(&G);
+    *positions = *jumps = 0;
+    while (G.ply < plies && bc_status(&G) == BS_PLAY) {
+        bcmove m[BC_MAX_MOVES];
+        int n = bc_legal(pos(), m);
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2) {
+            if (!trips_to(&G, m[i])) return -1;
+            *jumps += m[i].over >= 0;
+        }
+        bc_play(&G, m[(7u * (unsigned)G.ply + 3u) % (unsigned)n]);
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both after the moves `before`
+ * (script()): 1 when it is so, script() played at least `least` moves of it, and the game is back where it was once
+ * they are taken back */
+static int refused(const char *before, const char *s, int least)
+{
+    int all = 1;
+    for (int show = 0; show < 2; show++) {
+        int played;
+        bc_new(&G);
+        all &= bc_script(&G, before);
+        int ply = G.ply;
+        bcpos was = *pos();
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) bc_undo(&G);
+        all &= G.ply == ply && same(pos(), &was);
+    }
+    return all;
+}
+
+/* the notation: a goat set down, a step, a jump; none for a point off the board, a goat set down that takes, no room */
+static void test_notation(void)
+{
+    char t[8] = "x";
+    CHECK(bc_move_text((bcmove){-1, (int8_t)P("c3"), -1}, t, sizeof t) == 2 && !strcmp(t, "c3"));
+    CHECK(bc_move_text((bcmove){(int8_t)P("a1"), (int8_t)P("a2"), -1}, t, sizeof t) == 5 && !strcmp(t, "a1-a2"));
+    CHECK(bc_move_text((bcmove){(int8_t)P("a1"), (int8_t)P("c3"), (int8_t)P("b2")}, t, 6) == 5 &&
+          !strcmp(t, "a1xc3"));
+    CHECK(bc_move_text((bcmove){(int8_t)P("e5"), (int8_t)P("e4"), -1}, t, 6) == 5 && !strcmp(t, "e5-e4"));
+    CHECK(bc_move_text((bcmove){-1, BC_POINTS, -1}, t, sizeof t) == 0 && !t[0]);
+    CHECK(bc_move_text((bcmove){BC_POINTS, 0, -1}, t, sizeof t) == 0 && !t[0]);
+    CHECK(bc_move_text((bcmove){0, -1, -1}, t, sizeof t) == 0 && !t[0]);
+    CHECK(bc_move_text((bcmove){-2, 0, -1}, t, sizeof t) == 0 && !t[0]);
+    CHECK(bc_move_text((bcmove){0, 12, BC_POINTS}, t, sizeof t) == 0 && !t[0]);
+    CHECK(bc_move_text((bcmove){-1, 12, 6}, t, sizeof t) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(bc_move_text((bcmove){-1, 12, -1}, t, 5) == 0 && !t[0] && bc_move_text((bcmove){-1, 12, -1}, NULL, 8) == 0);
+
+    /* the round trip over every legal move of every position of a fixed game */
+    int positions, jumps, moves = round_trips(BC_MAX_PLY, &positions, &jumps);
+    printf("baghchal round trip: %d positions, %d moves read back, %d jumps among them, ended %d at ply %d\n",
+           positions, moves, jumps, (int)bc_status(&G), G.ply);
+    CHECK(moves > 0 && positions > 40 && jumps > 0);
+
+    /* the sent forms, read from where they are legal: taken by both readers */
+    {
+        int played;
+        bc_new(&G);
+        CHECK(trip(&G, 0, "b2", &played) && played == 1 && trip(&G, 1, "a1xc3", &played) && played == 1);
+        CHECK(pos()->taken == 1 && at("b2") < 0 && trip(&G, 1, "d4", &played) && trip(&G, 0, "c3-b2", &played));
+    }
+
+    /* the readers' lenient forms: both take a step written "a1a2" or "a1xa2" and a jump written "a1-c3" or "a1c3";
+     * script() also reads two moves with or without a space between and leaves spaces around a move, and plays a
+     * move before failing on what follows it. None round-trips. */
+    CHECK(refused("c3", "a1a2", 0) && refused("c3", "a1xa2", 0));
+    CHECK(refused("b2", "a1-c3", 0) && refused("b2", "a1c3", 0));
+    CHECK(refused("", "c3 ", 1) && refused("", " c3", 1) && refused("c3", "a1-a2 ", 1) && refused("c3", " a1-a2", 1));
+    CHECK(refused("", "c3 a1-a2", 2) && refused("", "c3 d4", 1) && refused("c3", "a1-a2 d4", 2));
+    CHECK(refused("", "c3zz", 0) && refused("", "c3-", 0) && refused("c3", "a1-a2-", 0) && refused("c3", "a1--a2", 0));
+    CHECK(refused("", "C3", 0) && refused("", "c6", 0) && refused("", "f3", 0) && refused("", "", 0));
+    CHECK(refused("", "a1", 0) && refused("", "c3-c4", 0) && refused("c3", "a1-c3", 0) && refused("c3", "a2", 0));
+    CHECK(refused("c3", "a1xa3", 0) && refused("c3", "a1-a2x", 0) && refused("c3", "a1:a2", 0));
+}
+
 int main(void)
 {
     test_board();
@@ -176,6 +317,7 @@ int main(void)
     test_ends();
     test_draws();
     test_undo();
+    test_notation();
     printf("baghchal: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
