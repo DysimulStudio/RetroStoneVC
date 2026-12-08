@@ -130,6 +130,14 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, two squares each, as the bot writes them (rhm_move_text):
+ * game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) rhm_move_text(G.move[i], move, cap);
+    return G.ply;
+}
+
 /* the bot's side (rithmomachia_bot.c): the game to copy, and its move played as a tap plays it */
 const rhmgame *rithmomachia_live(void) { return &G; }
 
@@ -472,6 +480,6 @@ static const game rithmomachia_game = {
     .id = "rithmomachia", .order = 262, .variants = RHM_VARIANTS,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy, .view = VIEW_OPEN,
+    .bar = bar, .script = script, .busy = busy, .view = VIEW_OPEN, .history = history,
 };
 REGISTER_GAME(rithmomachia_game)

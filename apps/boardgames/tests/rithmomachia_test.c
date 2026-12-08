@@ -264,6 +264,146 @@ static void test_random(void)
     CHECK(ends[0][RHM_WIN0] + ends[0][RHM_WIN1] > 0);
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (rithmomachia.c: rhm_move_text of that move) writes the same text back. The shell's two readers:
+ * script() (a game's moves at its start: rhm_script) and rithmomachia_show() (the bot's play: in play), copied from
+ * rithmomachia.c (SDL there). Both read a square's second character before looking at the first: each text is read
+ * from a zeroed block, as the shell's MOVE is never shorter than a character. */
+static int read_show(rhmgame *g, const char *move)
+{
+    static rhmmove l[RHM_MAX_MOVES];
+    int la, lb = 0, a = rhm_square(move, &la), b = a < 0 ? -1 : rhm_square(move + la, &lb), k = -1;
+    int n = rhm_legal(rhm_pos(g), l);
+    for (int i = 0; b >= 0 && !move[la + lb] && i < n; i++)
+        if (l[i].from == a && l[i].to == b) { k = i; break; }
+    if (k < 0) return 0;
+    rhm_play(g, (rhmmove){(uint8_t)a, (uint8_t)b});   /* as rithmomachia_show(): not played once the game is over */
+    return 1;
+}
+
+/* s read on g (show: by rithmomachia_show, else by script) and judged as the shell does: 1 taken; *played: the moves
+ * it played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(rhmgame *g, int show, const char *s, int *played)
+{
+    char in[24] = {0}, m[8] = "";
+    *played = 0;
+    if (strlen(s) >= 16) return 0;
+    memcpy(in, s, strlen(s));
+    int before = g->ply, ok = show ? read_show(g, in) : rhm_script(g, in);
+    *played = g->ply - before;
+    if (ok && *played == 1) rhm_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const rhmpos *a, const rhmpos *b) { return !memcmp(a, b, sizeof *a); }
+
+/* g's move m by its text, read by both readers: exactly that move, taken, and taken back after */
+static int trips_to(rhmgame *g, rhmmove m, const rhmpos *want)
+{
+    char t[8];
+    int len = rhm_move_text(m, t, sizeof t);
+    if (len < 4 || len > 6) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, ok = trip(g, show, t, &played);
+        rhmmove got = g->move[before];
+        int good = ok && got.from == m.from && got.to == m.to && same(rhm_pos(g), want);
+        while (played-- > 0) rhm_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game of variant v from the start, to its end or `plies`: a capture when there is one, else the first move
+ * forwards from (7 * ply + 3) mod the legal count on, else that one; at every position every legal move's text read
+ * back by both readers to exactly that move. The moves checked, or -1; *takes: the captures among them, *tens: the
+ * moves with a rank of two digits */
+static int round_trips(int v, int plies, int *positions, int *takes, int *tens)
+{
+    static rhmmove m[RHM_MAX_MOVES];
+    int checked = 0;
+    rhm_new(&G, v);
+    *positions = *takes = *tens = 0;
+    while (G.ply < plies && rhm_status(&G) == RHM_PLAY) {
+        const rhmpos p = *rhm_pos(&G);
+        int n = rhm_legal(&p, m), first = (int)((7u * (unsigned)G.ply + 3u) % (unsigned)n), k = -1;
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2) {
+            rhmpos want = p;
+            rhm_make(&want, m[i], v);
+            if (!trips_to(&G, m[i], &want)) return -1;
+            if (want.taken[p.side] > p.taken[p.side]) {
+                (*takes)++;
+                if (k < 0) k = i;
+            }
+            *tens += m[i].from >= 9 * RHM_W || m[i].to >= 9 * RHM_W;
+        }
+        for (int j = 0; k < 0 && j < n; j++) {
+            int i = (first + j) % n, dy = m[i].to / RHM_W - m[i].from / RHM_W;
+            if (p.side ? dy < 0 : dy > 0) k = i;
+        }
+        if (!rhm_play(&G, m[k < 0 ? first : k])) return -1;
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on the game as it is: 1 when
+ * it is so, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1, ply = G.ply;
+    rhmpos was = *rhm_pos(&G);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) rhm_undo(&G);
+        all &= G.ply == ply && same(rhm_pos(&G), &was);
+    }
+    return all;
+}
+
+/* the notation: a move's two squares, a rank in one or two digits; none off the board, no room */
+static void test_notation(void)
+{
+    char t[8] = "x";
+    CHECK(rhm_move_text((rhmmove){(uint8_t)sq("c4"), (uint8_t)sq("d5")}, t, sizeof t) == 4 && !strcmp(t, "c4d5"));
+    CHECK(rhm_move_text((rhmmove){(uint8_t)sq("b13"), (uint8_t)sq("b11")}, t, 7) == 6 && !strcmp(t, "b13b11"));
+    CHECK(rhm_move_text((rhmmove){(uint8_t)sq("h9"), (uint8_t)sq("h10")}, t, 7) == 5 && !strcmp(t, "h9h10"));
+    CHECK(rhm_move_text((rhmmove){(uint8_t)sq("a16"), (uint8_t)sq("a1")}, t, 7) == 5 && !strcmp(t, "a16a1"));
+    CHECK(rhm_move_text((rhmmove){RHM_N, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(rhm_move_text((rhmmove){0, RHM_N}, t, sizeof t) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(rhm_move_text((rhmmove){0, 9}, t, 6) == 0 && !t[0] && rhm_move_text((rhmmove){0, 9}, NULL, 8) == 0);
+
+    /* the round trip over every legal move of every position of a fixed game, in each variant */
+    for (int v = 0; v < RHM_VARIANTS; v++) {
+        int positions, takes, tens, moves = round_trips(v, 400, &positions, &takes, &tens);
+        printf("rithmomachia round trip, variant %d: %d positions, %d moves read back, %d captures and %d with a "
+               "rank of two digits among them, ended %d at ply %d\n", v, positions, moves, takes, tens,
+               rhm_status(&G), G.ply);
+        CHECK(moves > 0 && positions > 20 && takes > 0 && tens > 0);
+    }
+
+    /* the sent forms, taken by both readers */
+    int played;
+    rhm_new(&G, 0);
+    CHECK(trip(&G, 0, "c4d5", &played) && trip(&G, 1, "c13d12", &played) && G.ply == 2);
+
+    /* the readers' lenient forms: both take a rank written with a leading zero ("c04d5", "c4d05"); script() reads two
+     * moves with or without a space between, leaves spaces around a move, and plays a move before failing on what
+     * follows it. None round-trips. A move written with a dash or an x is read by neither. */
+    rhm_new(&G, 0);
+    CHECK(refused("c04d5", 0) && refused("c4d05", 0) && refused("c04d05", 0));
+    CHECK(refused("c4d5 ", 1) && refused(" c4d5", 1) && refused("c4d5 c13d12", 2) && refused("c4d5c13d12", 2));
+    CHECK(refused("c4d5x", 1) && refused("c4d5 c4d5", 1) && refused("c4d5-", 1));
+    CHECK(refused("c4-d5", 0) && refused("c4xd5", 0) && refused("C4D5", 0) && refused("c004d5", 0));
+    CHECK(refused("c0d5", 0) && refused("c17c15", 0) && refused("i4h5", 0) && refused("c4d4", 0) && refused("c4", 0));
+    CHECK(refused("c4d", 0) && refused("", 0) && refused("c13d12", 0) && refused("c4d6", 0));
+    setup("0@a1 24@h16", 0, 0);                 /* the game over (a draw): nothing played */
+    G.pos[0].quiet = RHM_QUIET;
+    CHECK(rhm_status(&G) == RHM_DRAW && refused("a1b2", 0) && G.ply == 0);
+}
+
 int main(void)
 {
     test_layout();
@@ -273,6 +413,7 @@ int main(void)
     test_harmony();
     test_end();
     test_random();
+    test_notation();
     printf("rithmomachia: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

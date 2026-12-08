@@ -230,3 +230,19 @@ int rhm_script(rhmgame *g, const char *s)
     }
     return 1;
 }
+
+int rhm_move_text(rhmmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 7 || m.from >= RHM_N || m.to >= RHM_N) return 0;
+    int k = 0;
+    for (int e = 0; e < 2; e++) {
+        int s = e ? m.to : m.from, rank = s / RHM_W + 1;
+        out[k++] = (char)('a' + s % RHM_W);
+        if (rank >= 10) out[k++] = '1';
+        out[k++] = (char)('0' + rank % 10);
+    }
+    out[k] = 0;
+    return k;
+}

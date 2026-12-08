@@ -86,6 +86,9 @@ int  rhm_play(rhmgame *g, rhmmove m);           /* 0: not legal, or the game is 
 int  rhm_undo(rhmgame *g);
 int  rhm_status(const rhmgame *g);              /* RHM_* */
 int  rhm_script(rhmgame *g, const char *s);     /* "c4d5 b13b11": 0 at the first that is not legal */
+/* m written as the bot writes it, its two squares ("c4d5", "b13b11"): its length; 0 (and "" when cap > 0): not a
+ * move, or cap < 7 */
+int  rhm_move_text(rhmmove m, char *out, int cap);
 #define rhm_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (rithmomachia_bot.c, bots.h) */
