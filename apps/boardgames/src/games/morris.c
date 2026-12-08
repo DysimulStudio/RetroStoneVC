@@ -121,6 +121,17 @@ static int script(const char *s)
     return ok;
 }
 
+/* the whole turns since the start in that notation, the bot's actions joined (morris_turn_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    int n = morris_turns(&G);
+    if (move && i >= 0 && i < n) morris_turn_text(&G, i, move, cap);
+    return n;
+}
+
+/* the rules' actions since the start (a placing or a move, a removal), each one undo() takes back: game.plies */
+static int plies(void) { return G.ply; }
+
 /* ---- the pictures ------------------------------------------------------------------------------------------------ */
 /* a board's plank with its lines (each from its first point to its last) and points: cells of s pixels in a frame of
  * f; (cells s + 2 f) squared */
@@ -379,6 +390,6 @@ static const game morris_game = {
     .id = "morris", .order = 50, .variants = MORRIS_VARIANTS,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history, .plies = plies,
 };
 REGISTER_GAME(morris_game)

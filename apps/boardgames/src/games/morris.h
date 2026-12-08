@@ -72,6 +72,12 @@ int  morris_play(mgame *g, mmove m);            /* 0: the game is too long */
 int  morris_undo(mgame *g);                     /* 0: nothing to undo */
 mstatus morris_status(const mgame *g);          /* MS_FEW, MS_BLOCKED: the side to move lost; the rest draws */
 int  morris_script(mgame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* the whole turns made (a placing or a move, and the removal its mill makes; one still waiting for its removal is
+ * not counted) */
+int  morris_turns(const mgame *g);
+/* turn t of g (0 .. morris_turns - 1) written whole, the bot's actions joined ("d2", "d2-d3", "d2xb6", "d2-d3xb6"):
+ * its length; 0 (and "" when cap > 0): no such turn, or it does not fit in cap (a turn is never cut) */
+int  morris_turn_text(const mgame *g, int t, char *out, int cap);
 #define morris_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (morris_bot.c, bots.h), and what the screen (morris.c) gives it; a headless test defines those two */

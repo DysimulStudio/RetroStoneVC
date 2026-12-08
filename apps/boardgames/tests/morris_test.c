@@ -7,6 +7,8 @@
 #include <string.h>
 
 #include "games/morris.h"
+#include "bots.h"
+#include "remote.h"
 
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -231,6 +233,195 @@ static void test_six(void)
     CHECK(!morris_script(&G, "g7") && !morris_script(&G, "d1"));
 }
 
+/* ---- whole turns: history() (morris.c: morris_turns, morris_turn_text) gives one entry per whole turn (a placing or
+ * a move and the removal its mill makes), plies() the rules' actions (G.ply). A seat played on another device reads
+ * a turn with script(), whole: the line is taken only when the turn count rose by one and the turn's text is the
+ * line; else undo() until plies() is what it was (shell.c remote_play). The line is read from a zeroed slot of the
+ * remote seat's size (remote.h). */
+static int same(const mpos *a, const mpos *b)
+{
+    return !memcmp(a->at, b->at, sizeof a->at) && a->variant == b->variant && a->side == b->side &&
+           a->take == b->take && !memcmp(a->hand, b->hand, sizeof a->hand) && !memcmp(a->on, b->on, sizeof a->on) &&
+           a->quiet == b->quiet;
+}
+
+/* the line s read as the shell reads it: 1 taken; refused: every action of it taken back */
+static int take(const char *s)
+{
+    char slot[REMOTE_MOVE_MAX + 3] = {0};
+    if (strlen(s) > REMOTE_MOVE_MAX) return 0;
+    memcpy(slot, s, strlen(s));
+    int before = morris_turns(&G), made = G.ply;
+    if (morris_status(&G) != MS_PLAY) return 0;
+    int ok = morris_script(&G, slot), after = morris_turns(&G);
+    char m[BOT_MOVE_CAP] = "";
+    if (ok && after == before + 1 && morris_turn_text(&G, before, m, sizeof m) && !strcmp(m, s)) return 1;
+    while (G.ply > made && morris_undo(&G)) {}
+    return 0;
+}
+
+/* the bot's writer (morris_bot.c: name and think's three forms), copied: an action in the notation, at s; its end */
+static char *bot_action(const mboard *b, mmove m, char *s)
+{
+    if (m.type == M_TAKE) { *s++ = 'x'; s[0] = (char)('a' + b->x[m.from]); s[1] = (char)('1' + b->y[m.from]); s += 2; }
+    else if (m.type == M_PLACE) { s[0] = (char)('a' + b->x[m.to]); s[1] = (char)('1' + b->y[m.to]); s += 2; }
+    else {
+        s[0] = (char)('a' + b->x[m.from]);
+        s[1] = (char)('1' + b->y[m.from]);
+        s[2] = '-';
+        s[3] = (char)('a' + b->x[m.to]);
+        s[4] = (char)('1' + b->y[m.to]);
+        s += 5;
+    }
+    *s = 0;
+    return s;
+}
+
+static struct { int turns, removals, moves, flights, mid, bad; } W;
+
+/* every whole turn from the position at ply `start` (turn count t), an action at a time (depth first): after a mill
+ * the count is still t; at the turn's end its text is the bot's actions joined, and read by take() from the start it
+ * reaches the same position with the count t + 1 and every action of it in plies() */
+static void walk(int start, int t)
+{
+    if (G.ply > start && pos()->side != G.pos[start].side) {
+        int k = G.ply - start;
+        mmove made[3];
+        char text[BOT_MOVE_CAP], bot[BOT_MOVE_CAP] = "", *b = bot;
+        const mboard *bd = morris_board(pos()->variant);
+        for (int j = 0; j < k && j < 3; j++) b = bot_action(bd, made[j] = G.move[start + j], b);
+        mpos end = *pos();
+        int len = morris_turn_text(&G, t, text, sizeof text);
+        W.bad += k > 2 || morris_turns(&G) != t + 1 || len != (int)strlen(bot) || strcmp(text, bot);
+        for (int j = 0; j < k; j++) W.bad += !morris_undo(&G);
+        int good = G.ply == start && take(text) && G.ply == start + k && morris_turns(&G) == t + 1 &&
+                   same(pos(), &end);
+        if (!good && !W.bad) printf("walk: turn %d '%s' (bot '%s') not read back to its position\n", t, text, bot);
+        W.bad += !good;
+        while (G.ply > start) morris_undo(&G);
+        W.flights += made[0].type == M_MOVE && morris_flying(pos(), pos()->side);
+        for (int j = 0; j < k && j < 3; j++) morris_play(&G, made[j]);   /* as it came: the caller undoes */
+        W.bad += G.ply != start + k || !same(pos(), &end);
+        W.turns++;
+        W.removals += k == 2;
+        W.moves += made[0].type == M_MOVE;
+        return;
+    }
+    if (G.ply - start > 1) {                    /* (an action and its removal at most) */
+        W.bad++;
+        return;
+    }
+    if (G.ply > start) {
+        W.mid++;
+        W.bad += morris_turns(&G) != t || !pos()->take;   /* a mill waiting for its removal is not counted */
+    }
+    mmove l[MORRIS_MAX_MOVES];
+    int n = morris_legal(pos(), l);
+    for (int i = 0; i < n; i++) {
+        int before = G.ply;
+        W.bad += !morris_play(&G, l[i]) || G.ply != before + 1;
+        walk(start, t);
+        W.bad += !morris_undo(&G) || G.ply != before;
+    }
+}
+
+/* a fixed game: at each turn's start every whole turn walked; then one played, the action (7 * ply + 3) mod the
+ * legal count (a removal when there is one: the first), to the game's end */
+static int fixed_game(void)
+{
+    int positions = 0;
+    while (morris_status(&G) == MS_PLAY && positions < 300) {
+        int t = morris_turns(&G), side = pos()->side;
+        positions++;
+        walk(G.ply, t);
+        do {
+            mmove l[MORRIS_MAX_MOVES];
+            int n = morris_legal(pos(), l);
+            morris_play(&G, l[(7u * (unsigned)G.ply + 3u) % (unsigned)n]);
+        } while (pos()->side == side);
+        W.bad += morris_turns(&G) != t + 1;
+    }
+    return positions;
+}
+
+static void test_turns_walk(void)
+{
+    for (int v = 0; v < MORRIS_VARIANTS; v++) {
+        memset(&W, 0, sizeof W);
+        morris_new(&G, v);
+        int positions = fixed_game();
+        printf("morris turns, variant %d: %d positions, %d whole turns walked (%d with a removal, %d moves, %d "
+               "flights), %d mills waiting, ended %d at ply %d, turn %d; %d bad\n", v, positions, W.turns, W.removals,
+               W.moves, W.flights, W.mid, (int)morris_status(&G), G.ply, morris_turns(&G), W.bad);
+        CHECK(!W.bad && positions > 10 && W.removals > 0 && W.mid > 0);
+    }
+    memset(&W, 0, sizeof W);                    /* three pieces: flying, and its mills */
+    setup("a1 d1 c4", "a7 d7 g7 f4", 0);
+    int positions = fixed_game();
+    printf("morris turns from three pieces: %d positions, %d whole turns walked (%d with a removal, %d flights); %d "
+           "bad\n", positions, W.turns, W.removals, W.flights, W.bad);
+    CHECK(!W.bad && W.flights > 0 && W.removals > 0);
+}
+
+/* the turn's text: the actions joined; none past the turns made, or when it does not fit */
+static void test_turn_text(void)
+{
+    char t[16] = "x";
+    morris_new(&G, MORRIS_NINE);
+    CHECK(morris_script(&G, "a1 d6 d1 f4 g1") && pos()->take && morris_turns(&G) == 4 && G.ply == 5);
+    CHECK(morris_turn_text(&G, 4, t, sizeof t) == 0 && !t[0]);     /* the mill waits for its removal: not counted */
+    CHECK(morris_script(&G, "xd6") && morris_turns(&G) == 5 && G.ply == 6);
+    CHECK(morris_turn_text(&G, 4, t, sizeof t) == 5 && !strcmp(t, "g1xd6"));
+    CHECK(morris_turn_text(&G, 0, t, sizeof t) == 2 && !strcmp(t, "a1"));
+    CHECK(morris_turn_text(&G, 3, t, sizeof t) == 2 && !strcmp(t, "f4"));
+    t[0] = 'x';
+    CHECK(morris_turn_text(&G, 4, t, 5) == 0 && !t[0]);           /* never cut */
+    CHECK(morris_turn_text(&G, 5, t, sizeof t) == 0 && morris_turn_text(&G, -1, t, sizeof t) == 0 && !t[0]);
+    CHECK(morris_turn_text(&G, 0, NULL, 8) == 0);
+    setup("a1 d1 g4 b2 c3", "a7 d7 f6 e5", 0);
+    CHECK(morris_script(&G, "g4-g1xe5") && morris_turns(&G) == 1);
+    CHECK(morris_turn_text(&G, 0, t, sizeof t) == 8 && !strcmp(t, "g4-g1xe5"));
+    setup("a1 d1 c4", "a7 d7 g7 f4", 0);        /* a flight: written as a move */
+    CHECK(morris_script(&G, "c4-g1xf4") && morris_turn_text(&G, 0, t, sizeof t) == 8 && !strcmp(t, "c4-g1xf4"));
+}
+
+/* a refused line leaves nothing: the game as it was, plies() and the count too */
+static int refused(const char *s)
+{
+    mpos was = *pos();
+    int ply = G.ply, turns = morris_turns(&G);
+    return !take(s) && G.ply == ply && morris_turns(&G) == turns && same(pos(), &was);
+}
+
+/* the reader's lenient forms (morris_script takes each, the round trip refuses it), a word stopping short (a mill
+ * without its removal), a later action not legal, two turns in one, a 63-character word ending mid-point */
+static void test_lenient(void)
+{
+    morris_new(&G, MORRIS_NINE);
+    CHECK(refused("d2 ") && refused(" d2") && refused("d2 d6") && refused("d2d6") && refused("d2x"));
+    CHECK(refused("xd2") && refused("d2xd6") && refused("D2") && refused("d8") && refused("e1") && refused(""));
+    CHECK(take("d2") && G.ply == 1 && morris_turns(&G) == 1);
+    morris_new(&G, MORRIS_NINE);
+    CHECK(morris_script(&G, "a1 d6 d1 f4"));
+    CHECK(refused("g1") && refused("g1 xd6") && refused("g1x") && refused("g1xd6b2") && refused("g1xd6 b2"));
+    CHECK(refused("g1xa1") && refused("g1xd6x") && refused("g1-xd6") && refused("xd6"));
+    CHECK(take("g1xd6") && G.ply == 6 && morris_turns(&G) == 5 && pos()->side == 1);
+    setup("a1 d1 g4 b2 c3", "a7 d7 f6 e5", 0);
+    CHECK(refused("c3c4") && refused("c3-c4 ") && refused("c3-c4x") && refused("c3-c4-") && refused("c3-c5"));
+    CHECK(refused("g4g1xe5") && refused("g4-g1") && refused("g4-g1 xe5") && refused("g4g1") && refused("g4-g1xg4"));
+    CHECK(refused("g4-g1xe5 a7-a4") && refused("g4-g1xe5a7-a4") && refused("g4-g1xe5x"));
+    CHECK(take("c3-c4") && G.ply == 1 && morris_turns(&G) == 1);
+    setup("a1 d1 c4", "a7 d7 g7 f4", 0);
+    CHECK(refused("c4g1xf4") && refused("c4-g1") && refused("c4-g1xa7") && take("c4-g1xf4"));
+    char word[REMOTE_MOVE_MAX + 1];
+    int k = snprintf(word, sizeof word, "g4-g1xe5");
+    while (k < REMOTE_MOVE_MAX - 1) k += snprintf(word + k, sizeof word - (size_t)k, "xd7");
+    word[REMOTE_MOVE_MAX - 1] = 'x';
+    word[REMOTE_MOVE_MAX] = 0;
+    setup("a1 d1 g4 b2 c3", "a7 d7 f6 e5", 0);
+    CHECK(strlen(word) == REMOTE_MOVE_MAX && refused(word) && G.ply == 0);
+}
+
 int main(void)
 {
     test_board();
@@ -242,6 +433,9 @@ int main(void)
     test_undo();
     test_twelve();
     test_six();
+    test_turn_text();
+    test_turns_walk();
+    test_lenient();
     printf("morris: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

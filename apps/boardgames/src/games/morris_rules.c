@@ -212,3 +212,45 @@ int morris_script(mgame *g, const char *s)
     }
     return 1;
 }
+
+/* 1: action i of g ends a turn (the side to move changed; after a mill the same side removes a piece) */
+static int turn_end(const mgame *g, int i) { return g->pos[i + 1].side != g->pos[i].side; }
+
+int morris_turns(const mgame *g)
+{
+    int n = 0;
+    for (int i = 0; i < g->ply; i++) n += turn_end(g, i);
+    return n;
+}
+
+int morris_turn_text(const mgame *g, int t, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    int first = 0, i = 0, k = 0;
+    if (t < 0) return 0;
+    for (; i < g->ply; i++)                     /* the turn: actions first..i */
+        if (turn_end(g, i)) {
+            if (!t--) break;
+            first = i + 1;
+        }
+    if (i == g->ply) return 0;
+    const mboard *b = morris_board(g->pos[first].variant);
+    char s[3 * 6 + 1];
+    for (int j = first; j <= i && k + 6 < (int)sizeof s; j++) {
+        mmove m = g->move[j];
+        int pt = m.type == M_PLACE ? m.to : m.from;
+        if (m.type == M_TAKE) s[k++] = 'x';
+        s[k++] = (char)('a' + b->x[pt]);
+        s[k++] = (char)('1' + b->y[pt]);
+        if (m.type == M_MOVE) {
+            s[k++] = '-';
+            s[k++] = (char)('a' + b->x[m.to]);
+            s[k++] = (char)('1' + b->y[m.to]);
+        }
+    }
+    if (i - first > 1 || k >= cap) return 0;    /* (a turn is an action and its removal at most) */
+    memcpy(out, s, (size_t)k);
+    out[k] = 0;
+    return k;
+}
