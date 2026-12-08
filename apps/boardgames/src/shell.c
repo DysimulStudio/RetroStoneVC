@@ -3569,7 +3569,8 @@ static int remote_play(const remote_line *l, int shown)
             return 1;
         }
     }
-    if (g->plies) while (g->plies() > made && g->undo && g->undo()) {}   /* (every move of it, one cut short too) */
+    if (g->plies)                               /* (every move of it, one cut short too; never more) */
+        for (int k = g->plies() - made; k > 0 && g->plies() > made && g->undo && g->undo(); k--) {}
     else for (int k = after - before; k > 0 && g->undo && g->undo(); k--) {}
     return 0;
 }
