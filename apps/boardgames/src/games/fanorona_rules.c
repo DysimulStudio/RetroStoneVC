@@ -201,3 +201,44 @@ int fn_script(fngame *g, const char *s)
     }
     return 1;
 }
+
+/* 1: move i of g ends a turn (the side to move changed; a chain goes on with the same side) */
+static int turn_end(const fngame *g, int i) { return g->pos[i + 1].side != g->pos[i].side; }
+
+int fn_turns(const fngame *g)
+{
+    int n = 0;
+    for (int i = 0; i < g->ply; i++) n += turn_end(g, i);
+    return n;
+}
+
+int fn_turn_text(const fngame *g, int t, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    int first = 0, i = 0, steps = 0;
+    if (t < 0) return 0;
+    for (; i < g->ply; i++)                     /* the turn: moves first..i */
+        if (turn_end(g, i)) {
+            if (!t--) break;
+            first = i + 1;
+        }
+    if (i == g->ply) return 0;
+    for (int j = first; j <= i; j++) steps += g->move[j].kind != FN_STOP;
+    int len = 2 + 3 * steps;
+    for (int j = first; j <= i; j++) len += g->move[j].kind == FN_APPROACH || g->move[j].kind == FN_WITHDRAW;
+    if (!steps || len >= cap) return 0;
+    int k = 0;
+    out[k++] = (char)('a' + fn_x(g->move[first].from));
+    out[k++] = (char)('1' + fn_y(g->move[first].from));
+    for (int j = first; j <= i; j++) {
+        fnmove m = g->move[j];
+        if (m.kind == FN_STOP) continue;
+        out[k++] = '-';
+        out[k++] = (char)('a' + fn_x(m.to));
+        out[k++] = (char)('1' + fn_y(m.to));
+        if (m.kind != FN_PAIKA) out[k++] = m.kind == FN_APPROACH ? 'a' : 'w';
+    }
+    out[k] = 0;
+    return k;
+}

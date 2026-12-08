@@ -135,6 +135,17 @@ static int script(const char *s)
     return ok;
 }
 
+/* the whole turns since the start in that notation, as the bot writes them (fn_turn_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    int n = fn_turns(&G);
+    if (move && i >= 0 && i < n) fn_turn_text(&G, i, move, cap);
+    return n;
+}
+
+/* the rules' moves since the start (a step of a chain each, and a stop), each one undo() takes back: game.plies */
+static int plies(void) { return G.ply; }
+
 /* ---- the bot (fanorona_bot.c) ------------------------------------------------------------------------------------ */
 const fngame *fanorona_live(void) { return &G; }
 
@@ -460,6 +471,7 @@ static const game fanorona_game = {
     .id = "fanorona", .order = 245, .variants = 1, .fill = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .can_pass = can_pass, .pass = pass, .script = script, .busy = busy,
+    .bar = bar, .can_pass = can_pass, .pass = pass, .script = script, .busy = busy, .history = history,
+    .plies = plies,
 };
 REGISTER_GAME(fanorona_game)

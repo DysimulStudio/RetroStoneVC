@@ -81,6 +81,11 @@ int  fn_undo(fngame *g);                        /* 0: nothing to undo */
 /* FS_LOST: the player to move has no pieces or no move, and lost; FS_REPETITION, FS_QUIET: a draw */
 fnstatus fn_status(const fngame *g);
 int  fn_script(fngame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+int  fn_turns(const fngame *g);                 /* the whole turns made (a chain is one; one still going on is not) */
+/* turn t of g (0 .. fn_turns - 1) written whole as the bot writes it, one word ("d2-e3", "d3-e3w-e4a": a letter
+ * after every capture, a stop not written): its length; 0 (and "" when cap > 0): no such turn, or it does not fit in
+ * cap (a turn is never cut) */
+int  fn_turn_text(const fngame *g, int t, char *out, int cap);
 #define fn_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (fanorona_bot.c, bots.h), and what the screen (fanorona.c) gives it; a headless test defines those two */
