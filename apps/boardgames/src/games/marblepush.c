@@ -189,6 +189,13 @@ static int script(const char *moves)
     return mp_script(&G, moves);
 }
 
+/* the moves since the start in that notation, as the bot writes them (mp_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) mp_move_text(&G.move[i], move, cap);
+    return G.ply;
+}
+
 /* the bot's side (marblepush_bot.c): the game to copy, and its move ("c3c5:ne", the two ends of the marbles and the
  * direction) played as taps play it */
 const mpgame *marblepush_live(void) { return &G; }
@@ -634,6 +641,6 @@ static const game marblepush_game = {
     .id = "marblepush", .order = 95, .variants = MP_VARIANTS,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(marblepush_game)

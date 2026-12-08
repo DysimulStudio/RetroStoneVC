@@ -282,3 +282,26 @@ int mp_script(mpgame *g, const char *s)
     }
     return 1;
 }
+
+int mp_move_text(const mpmove *m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 8 || !m || m->n < 1 || m->n > 3 || m->dir < 0 || m->dir > 5) return 0;
+    int lo = MP_HOLES, hi = -1, k = 0;
+    for (int i = 0; i < m->n; i++) {            /* the two ends: the lowest hole and the highest */
+        if (m->cell[i] < 0 || m->cell[i] >= MP_HOLES) return 0;
+        if (m->cell[i] < lo) lo = m->cell[i];
+        if (m->cell[i] > hi) hi = m->cell[i];
+    }
+    mp_name(lo, out);
+    k = 2;
+    if (hi != lo) {
+        mp_name(hi, out + k);
+        k += 2;
+    }
+    out[k++] = ':';
+    for (const char *d = DIR_NAME[m->dir]; *d; d++) out[k++] = *d;
+    out[k] = 0;
+    return k;
+}

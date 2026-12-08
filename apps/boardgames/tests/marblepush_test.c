@@ -8,6 +8,8 @@
 #include <string.h>
 
 #include "games/marblepush.h"
+#include "bots.h"
+#include "remote.h"
 
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -272,6 +274,183 @@ static void test_random(void)
     CHECK(!ends[MP_PLAY] && ends[MP_WIN0] + ends[MP_WIN1] > 0);
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (marblepush.c: mp_move_text of that move) writes the same text back. The shell's two readers:
+ * script() (a game's moves at its start: mp_script) and marblepush_show() (the bot's play: in play), copied from
+ * marblepush.c (SDL there). Each text is read from a zeroed slot of the remote seat's size (remote.h). */
+static int read_show(mpgame *g, const char *move)
+{
+    static const char *const DIR[6] = {"e", "ne", "nw", "w", "sw", "se"};
+    int h[3], k = 0, len, dir = -1;
+    while (k < 3 && (h[k] = mp_hole(move, &len)) >= 0) { k++; move += len; }
+    if (!k || *move++ != ':') return 0;
+    for (int d = 0; d < 6; d++)
+        if (!strcmp(move, DIR[d])) dir = d;
+    mpmove m = {.dir = (int8_t)dir};
+    m.n = (int8_t)mp_line(h[0], h[k - 1], m.cell);
+    if (dir < 0 || !m.n || mp_status(g) != MP_PLAY) return 0;
+    for (int i = 0, n = mp_legal(mp_pos(g), L); i < n; i++)
+        if (mp_same(&L[i], &m)) {
+            mpmove x = L[i];
+            mp_play(g, &x);
+            return 1;
+        }
+    return 0;
+}
+
+/* s read on g (show: by marblepush_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(mpgame *g, int show, const char *s, int *played)
+{
+    char slot[REMOTE_MOVE_MAX + 3] = {0}, m[BOT_MOVE_CAP] = "";
+    *played = 0;
+    if (strlen(s) > REMOTE_MOVE_MAX) return 0;
+    memcpy(slot, s, strlen(s));
+    int before = g->ply, ok = show ? read_show(g, slot) : mp_script(g, slot);
+    *played = g->ply - before;
+    if (ok && *played == 1) mp_move_text(&g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const mppos *a, const mppos *b)
+{
+    return !memcmp(a->cell, b->cell, sizeof a->cell) && a->side == b->side && a->lost[0] == b->lost[0] &&
+           a->lost[1] == b->lost[1] && a->quiet == b->quiet;
+}
+
+/* g's move m by its text, read by both readers: exactly that move (the same marbles the same way), the same
+ * position, taken, and taken back after */
+static int trips_to(mpgame *g, const mpmove *m)
+{
+    char t[BOT_MOVE_CAP];
+    mppos want = *mp_pos(g);
+    mp_make(&want, m);
+    int len = mp_move_text(m, t, sizeof t);
+    if (len < 4 || len > 7) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, ok = trip(g, show, t, &played);
+        int good = ok && mp_same(&g->move[before], m) && same(mp_pos(g), &want);
+        while (played-- > 0) mp_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game of variant v from the start, move (7 * ply + 3) mod the legal count (a push off first), to its end or
+ * `plies`; at every position every legal move's text read back by both readers to exactly that move. The moves
+ * checked, or -1; *threes, *pushes: the moves of three marbles and the pushes among them */
+static int round_trips(int v, int plies, int *positions, int *threes, int *pushes)
+{
+    static mpmove m[MP_MAX_MOVES];
+    int checked = 0;
+    mp_new(&G, v);
+    *positions = *threes = *pushes = 0;
+    while (G.ply < plies && mp_status(&G) == MP_PLAY) {
+        int n = mp_legal(pos(), m), k = (int)((7u * (unsigned)G.ply + 3u) % (unsigned)n);
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2) {
+            if (!trips_to(&G, &m[i])) return -1;
+            *threes += m[i].n == 3;
+            *pushes += m[i].push > 0;
+            if (m[i].off) k = i;
+        }
+        mpmove x = m[k];
+        if (!mp_play(&G, &x)) return -1;
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on the game as it is: 1 when
+ * it is so, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1, ply = G.ply;
+    mppos was = *pos();
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) mp_undo(&G);
+        all &= G.ply == ply && same(pos(), &was);
+    }
+    return all;
+}
+
+/* the notation: the two end holes, the lower first, ':' and the direction; the round trip; the lenient forms */
+static void test_move_text(void)
+{
+    char t[16] = "x";
+    mpmove m = {{(int8_t)hole("c5"), (int8_t)hole("c4"), (int8_t)hole("c3")}, 3, MP_NE, 0, 0};
+    CHECK(mp_move_text(&m, t, sizeof t) == 7 && !strcmp(t, "c3c5:ne"));
+    mpmove one = {{(int8_t)hole("a1"), 0, 0}, 1, MP_E, 0, 0};
+    mpmove two = {{(int8_t)hole("c3"), (int8_t)hole("b3"), 0}, 2, MP_SW, 0, 0};
+    CHECK(mp_move_text(&one, t, 8) == 4 && !strcmp(t, "a1:e"));
+    CHECK(mp_move_text(&two, t, 8) == 7 && !strcmp(t, "b3c3:sw"));
+    t[0] = 'x';
+    CHECK(mp_move_text(&m, t, 7) == 0 && !t[0] && mp_move_text(&m, NULL, 8) == 0 && mp_move_text(NULL, t, 8) == 0);
+    mpmove bad = m;
+    bad.dir = 6;
+    CHECK(mp_move_text(&bad, t, sizeof t) == 0 && !t[0]);
+    bad = m;
+    bad.n = 4;
+    CHECK(mp_move_text(&bad, t, sizeof t) == 0);
+    bad = m;
+    bad.cell[1] = MP_HOLES;
+    CHECK(mp_move_text(&bad, t, sizeof t) == 0);
+
+    for (int v = 0; v < MP_VARIANTS; v++) {
+        int positions, threes, pushes, moves = round_trips(v, 120, &positions, &threes, &pushes);
+        printf("marblepush round trip, variant %d: %d positions, %d moves read back (%d of three marbles, %d pushes), "
+               "ended %d at ply %d\n", v, positions, moves, threes, pushes, mp_status(&G), G.ply);
+        CHECK(moves > 0 && positions > 20 && threes > 0 && pushes > 0);
+    }
+
+    /* the readers' lenient forms, on a move of three marbles in line and one of a single marble from the start:
+     * both take the ends reversed and the middle hole written; marblepush_show() also a wrong middle hole and a
+     * single hole written twice; script() spaces around a move and two moves */
+    mp_new(&G, MP_STANDARD);
+    int n = mp_legal(pos(), L), three = -1, single = -1;
+    for (int i = 0; i < n; i++) {
+        if (L[i].n == 3 && three < 0) three = i;
+        if (L[i].n == 1 && single < 0) single = i;
+    }
+    CHECK(three >= 0 && single >= 0);
+    if (three >= 0 && single >= 0) {
+        static const char *const DIR[6] = {"e", "ne", "nw", "w", "sw", "se"};
+        mpmove a = L[three], b = L[single];
+        char lo[3], mid[3], hi[3], s1[3], text[16], form[24];
+        int c[3] = {a.cell[0], a.cell[1], a.cell[2]};
+        for (int i = 0; i < 3; i++)
+            for (int j = i + 1; j < 3; j++)
+                if (c[j] < c[i]) { int x = c[i]; c[i] = c[j]; c[j] = x; }
+        mp_name(c[0], lo), mp_name(c[1], mid), mp_name(c[2], hi), mp_name(b.cell[0], s1);
+        mp_move_text(&a, text, sizeof text);
+        CHECK(text[0] == lo[0] && text[1] == lo[1] && text[2] == hi[0] && text[3] == hi[1]);
+        snprintf(form, sizeof form, "%s%s:%s", hi, lo, DIR[a.dir]);
+        CHECK(refused(form, 1));
+        snprintf(form, sizeof form, "%s%s%s:%s", lo, mid, hi, DIR[a.dir]);
+        CHECK(refused(form, 1));
+        snprintf(form, sizeof form, "%s%s%s:%s", lo, s1, hi, DIR[a.dir]);   /* a wrong middle: show only */
+        CHECK(refused(form, 0));
+        snprintf(form, sizeof form, "%s%s:%s", s1, s1, DIR[b.dir]);         /* one hole twice: show only */
+        CHECK(refused(form, 0));
+        snprintf(form, sizeof form, "%s ", text);
+        CHECK(refused(form, 1));
+        snprintf(form, sizeof form, " %s", text);
+        CHECK(refused(form, 1));
+        snprintf(form, sizeof form, "%s:%s", s1, DIR[b.dir]);
+        CHECK(trips_to(&G, &b) && refused(strcat(form, "e"), 0));
+        CHECK(refused("c3:", 0) && refused("c3:x", 0) && refused("C3:ne", 0) && refused("z1:e", 0) && refused("", 0));
+        CHECK(refused("c3-c5:ne", 0) && refused("c3c5ne", 0) && refused("c3c5:NE", 0) && refused(":e", 0));
+    }
+    /* a 63-character word ending mid-hole, from the zeroed slot: refused, nothing read past it */
+    char word[REMOTE_MOVE_MAX + 1];
+    memset(word, 0, sizeof word);
+    for (int i = 0; i < REMOTE_MOVE_MAX; i++) word[i] = i % 2 ? '5' : 'c';
+    word[REMOTE_MOVE_MAX - 1] = 'c';
+    CHECK(strlen(word) == REMOTE_MOVE_MAX && refused(word, 0));
+}
+
 int main(void)
 {
     test_board();
@@ -283,6 +462,7 @@ int main(void)
     test_draws();
     test_undo_notation();
     test_random();
+    test_move_text();
     printf("marblepush: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

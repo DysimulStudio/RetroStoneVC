@@ -95,6 +95,9 @@ int mp_status(const mpgame *g);                 /* MP_PLAY, MP_WIN0 ... */
 int mp_hole(const char *s, int *len);           /* "e5": the hole (len: its length), else -1 */
 void mp_name(int h, char out[3]);
 int mp_script(mpgame *g, const char *s);        /* plays "c3c5:ne a1:e ..."; 0: a bad or illegal move */
+/* m written as the bot writes it, the marbles' two end holes, the lower first, then ':' and the direction
+ * ("c3c5:ne", "a1:e"): its length; 0 (and "" when cap > 0): not a move, or cap < 8 */
+int mp_move_text(const mpmove *m, char *out, int cap);
 
 /* the bot (marblepush_bot.c, bots.h) */
 const mpgame *marblepush_live(void);            /* the game on the screen, read-only: the bot copies it at entry */
