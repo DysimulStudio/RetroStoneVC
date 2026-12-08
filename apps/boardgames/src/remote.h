@@ -7,9 +7,8 @@
  * The folder: its name exactly 16 of a-z 0-9. Inside:
  *   head  the game, written once before the start, at most REMOTE_HEAD_MAX bytes, exactly these six lines in order:
  *           v 1
- *           game <id>           a game of remote.c's table, byte for byte: chess, draughts, fourrow, xiangqi,
- *                               makruk, janggi, breakthrough, hex
- *           variant <n>         0..the game's highest on that table: chess 8, draughts 7, hex 2, the others 0
+ *           game <id>           a game of remote.c's table (remote_games[]), byte for byte
+ *           variant <n>         0..that game's highest variant on the table
  *           seats 2
  *           local <n>           the seat played on this device, 0..seats - 1
  *           seed <n>            0..4294967295

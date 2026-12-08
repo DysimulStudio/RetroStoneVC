@@ -332,16 +332,18 @@ static void head_games(void)
     static const struct { const char *id; int highest; } table[] = {
         {"chess", 8}, {"draughts", 7}, {"fourrow", 0}, {"xiangqi", 0}, {"makruk", 0}, {"janggi", 0},
         {"breakthrough", 0}, {"hex", 2}, {"baghchal", 0}, {"jungle", 0}, {"surakarta", 0}, {"tafl", 2},
-        {"rithmomachia", 2}, {"spread", 3}, {"konane", 2}, {"ygame", 2},
+        {"rithmomachia", 2}, {"spread", 3}, {"konane", 2}, {"ygame", 2}, {"alquerque", 0}, {"foxgeese", 0},
+        {"lasca", 0}, {"morris", 2}, {"fanorona", 0}, {"marblepush", 2},
     };
     /* games with history() that are not on the table; games without it; ids near one on it; an empty id; 16
      * characters */
     static const char *off[] = {
         "reversi", "backgammon", "hearts", "hanoi", "Fourrow", "fourrow ", " fourrow", "FOURROW", "fourro",
         "fourrows", "Hex", "hex ", "he", "hexx", "breakthroug", "breakthroughs", "chess draughts", "", "go",
-        "abcdefghijklmnop", "breakthrough1234", "breakthrough12345", "alquerque", "Tafl", "tafl ", " tafl", "taf",
+        "abcdefghijklmnop", "breakthrough1234", "breakthrough12345", "Tafl", "tafl ", " tafl", "taf",
         "tafls", "hnefatafl", "y", "Ygame", "ygam", "baghcha", "Jungle", "surakart", "rithmomachi",
-        "rithmomachias", "spread ", "konane1", "chess960",
+        "rithmomachias", "spread ", "konane1", "chess960", "Morris", "morris ", "fox", "halma", "nim", "marble",
+        "Lasca", "foxgeese ", "alquerqu", "fanoronas", "marblepush1",
     };
     char what[96];
     remote_head h;
