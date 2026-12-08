@@ -3555,10 +3555,11 @@ static int remote_load(void)
 static int remote_play(const remote_line *l, int shown)
 {
     const game *g = games[cur];
-    int before = g->history(-1, NULL, 0);
+    int before = g->history(-1, NULL, 0), made = g->plies ? g->plies() : 0;
     if (before < 0 || before >= REMOTE_LINES_MAX || l->n != before + 1 || g->status() != GS_PLAY ||
         g->turn() != l->seat) return 0;
-    int ok = shown && cbot && cbot->play ? cbot->play(l->move) : g->script(l->move);
+    /* (a turn of several moves: script(), whole, so the check below sees it over) */
+    int ok = shown && cbot && cbot->play && !g->plies ? cbot->play(l->move) : g->script(l->move);
     int after = g->history(-1, NULL, 0);
     char m[NOTE_CAP];
     if (ok && after == before + 1) {
@@ -3568,7 +3569,8 @@ static int remote_play(const remote_line *l, int shown)
             return 1;
         }
     }
-    for (int k = after - before; k > 0 && g->undo && g->undo(); k--) {}
+    if (g->plies) while (g->plies() > made && g->undo && g->undo()) {}   /* (every move of it, one cut short too) */
+    else for (int k = after - before; k > 0 && g->undo && g->undo(); k--) {}
     return 0;
 }
 

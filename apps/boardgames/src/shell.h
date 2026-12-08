@@ -140,6 +140,11 @@ typedef struct game {
      * play the same game again. Whoever made them: a person's taps, a bot, script(). The shell keeps the list (and
      * logs it in the game's record); history(-1, NULL, 0) asks the count alone, often (each frame). NULL: none. */
     int  (*history)(int i, char *move, int cap);
+    /* optional, a game whose turn can be several of its own moves (a chain of captures, a mill and its removal), its
+     * history() giving one entry per whole turn, the count rising when the turn is over: the moves made since start(),
+     * each one undo() takes back. A seat played on another device then plays such a game's turn with script(), whole,
+     * and takes a refused one back with undo() until this count is what it was. NULL: none. */
+    int  (*plies)(void);
 } game;
 
 enum { VIEW_BOARD, VIEW_OPEN, VIEW_HIDDEN };
