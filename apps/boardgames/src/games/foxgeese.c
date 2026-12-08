@@ -101,6 +101,17 @@ static int script(const char *s)
     return ok;
 }
 
+/* the whole turns since the start in that notation, as the bot writes them (fg_turn_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    int n = fg_turns(&G);
+    if (move && i >= 0 && i < n) fg_turn_text(&G, i, move, cap);
+    return n;
+}
+
+/* the rules' moves since the start (a jump of a chain each), each one undo() takes back: game.plies */
+static int plies(void) { return G.ply; }
+
 /* ---- the bot (foxgeese_bot.c) ------------------------------------------------------------------------------------ */
 const fggame *foxgeese_live(void) { return &G; }
 
@@ -397,6 +408,6 @@ static const game foxgeese_game = {
     .id = "foxgeese", .order = 120, .variants = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history, .plies = plies,
 };
 REGISTER_GAME(foxgeese_game)

@@ -66,6 +66,12 @@ int  fg_undo(fggame *g);                        /* 0: nothing to undo */
  * move (the fox won); FS_REPETITION, FS_QUIET: a draw */
 fgstatus fg_status(const fggame *g);
 int  fg_script(fggame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* the whole turns made (a chain of jumps is one; one still going on is not; a turn also ends when the game does,
+ * at the goose that leaves fewer than FG_FOX_WINS) */
+int  fg_turns(const fggame *g);
+/* turn t of g (0 .. fg_turns - 1) written whole as the bot writes it ("c3-c4", "d4xd2xb2"): its length; 0 (and ""
+ * when cap > 0): no such turn, or it does not fit in cap (a turn is never cut) */
+int  fg_turn_text(const fggame *g, int t, char *out, int cap);
 #define fg_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (foxgeese_bot.c, bots.h: either side), and what the screen (foxgeese.c) gives it; a headless test defines
