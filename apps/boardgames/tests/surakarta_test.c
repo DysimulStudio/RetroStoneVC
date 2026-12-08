@@ -210,6 +210,150 @@ static void test_game(void)
     CHECK(!sk_script(&G, "a1") && !sk_script(&G, "zz-a1") && !sk_script(&G, "b2-b3x"));
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (surakarta.c: sk_move_text of that move) writes the same text back. A capture is named by its two
+ * points, not its run: the text reads back to the same position (the run the legal list keeps for those two points).
+ * The shell's two readers: script() (a game's moves at its start: sk_script) and surakarta_show() (the bot's play: in
+ * play), copied from surakarta.c (SDL there). */
+static int read_show(skgame *g, const char *move)
+{
+    skmove l[SK_MAX_MOVES];
+    int n = sk_legal(sk_pos(g), l), a = sk_point(move), sep = a >= 0 && (move[2] == '-' || move[2] == 'x');
+    int b = a >= 0 ? sk_point(move + 2 + sep) : -1, k = -1;
+    for (int i = 0; b >= 0 && !move[4 + sep] && i < n; i++)
+        if (l[i].from == a && l[i].to == b) { k = i; break; }
+    if (k < 0 || sk_winner(g) != -1) return 0;
+    sk_play(g, l[k]);
+    return 1;
+}
+
+/* s read on g (show: by surakarta_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(skgame *g, int show, const char *s, int *played)
+{
+    int before = g->ply, ok = show ? read_show(g, s) : sk_script(g, s);
+    char m[8] = "";
+    *played = g->ply - before;
+    if (ok && *played == 1) sk_move_text(g->move[before], m, sizeof m);
+    return ok && *played == 1 && !strcmp(m, s);
+}
+
+static int same(const skpos *a, const skpos *b)
+{
+    return !memcmp(a->at, b->at, sizeof a->at) && a->side == b->side && a->left[0] == b->left[0] &&
+           a->left[1] == b->left[1] && a->quiet == b->quiet;
+}
+
+/* g's move m by its text, read by both readers: a move between the same two points, a capture if m is one, to the
+ * same position; taken, and taken back after */
+static int trips_to(skgame *g, skmove m)
+{
+    char t[8];
+    skpos want = *sk_pos(g);
+    sk_make(&want, m);
+    if (sk_move_text(m, t, sizeof t) != 5) return 0;
+    for (int show = 0; show < 2; show++) {
+        int before = g->ply, played, ok = trip(g, show, t, &played);
+        skmove got = g->move[before];
+        int good = ok && got.from == m.from && got.to == m.to && (got.circuit >= 0) == (m.circuit >= 0) &&
+                   same(sk_pos(g), &want);
+        while (played-- > 0) sk_undo(g);
+        if (!good || g->ply != before) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game from the start, move (7 * ply + 3) mod the legal count, to its end or `plies`; at every position every
+ * legal move's text read back by both readers to exactly that move. The moves checked, or -1; *takes: the captures
+ * among them */
+static int round_trips(int plies, int *positions, int *takes)
+{
+    static skmove m[SK_MAX_MOVES];
+    int checked = 0;
+    sk_new(&G);
+    *positions = *takes = 0;
+    while (G.ply < plies && sk_status(&G) == SS_PLAY) {
+        int n = sk_legal(pos(), m);
+        (*positions)++;
+        for (int i = 0; i < n; i++, checked += 2) {
+            if (!trips_to(&G, m[i])) return -1;
+            *takes += m[i].circuit >= 0;
+        }
+        sk_play(&G, m[(7u * (unsigned)G.ply + 3u) % (unsigned)n]);
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, and the round trip refuses, read by both on the game as it is: 1 when
+ * it is so, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1, ply = G.ply;
+    skpos was = *pos();
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) sk_undo(&G);
+        all &= G.ply == ply && same(pos(), &was);
+    }
+    return all;
+}
+
+/* the notation: a step's two points with "-", a capture's with "x"; none for a point off the board or no room */
+static void test_notation(void)
+{
+    char t[8] = "x";
+    CHECK(sk_move_text((skmove){(int8_t)sk_point("b2"), (int8_t)sk_point("c3"), -1, 0, 0, 0}, t, sizeof t) == 5 &&
+          !strcmp(t, "b2-c3"));
+    CHECK(sk_move_text((skmove){(int8_t)sk_point("a2"), (int8_t)sk_point("b3"), 0, 23, 1, 3}, t, 6) == 5 &&
+          !strcmp(t, "a2xb3"));
+    CHECK(sk_move_text((skmove){(int8_t)sk_point("f6"), (int8_t)sk_point("a1"), 1, 0, -1, 9}, t, 6) == 5 &&
+          !strcmp(t, "f6xa1"));
+    CHECK(sk_move_text((skmove){SK_POINTS, 0, -1, 0, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(sk_move_text((skmove){0, SK_POINTS, -1, 0, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(sk_move_text((skmove){-1, 0, -1, 0, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(sk_move_text((skmove){0, 7, 2, 0, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    CHECK(sk_move_text((skmove){0, 7, -2, 0, 0, 0}, t, sizeof t) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(sk_move_text((skmove){0, 7, -1, 0, 0, 0}, t, 5) == 0 && !t[0]);
+    CHECK(sk_move_text((skmove){0, 7, -1, 0, 0, 0}, NULL, 8) == 0);
+
+    /* the round trip over every legal move of every position of a fixed game */
+    int positions, takes, moves = round_trips(SK_MAX_PLY, &positions, &takes);
+    printf("surakarta round trip: %d positions, %d moves read back, %d captures among them, ended %d at ply %d\n",
+           positions, moves, takes, (int)sk_status(&G), G.ply);
+    CHECK(moves > 0 && positions > 40 && takes > 0);
+
+    /* the sent forms, taken by both readers; a capture two runs reach (the short one and the long way round) reads
+     * back to the run the legal list keeps, the same position */
+    {
+        int played;
+        sk_new(&G);
+        CHECK(trip(&G, 0, "b2-b3", &played) && played == 1 && trip(&G, 1, "e5-e4", &played) && played == 1);
+        setup("b2", "b3", 0);
+        skpos want = *pos();
+        sk_make(&want, *find("b2", "b3"));
+        CHECK(trip(&G, 1, "b2xb3", &played) && played == 1 && sk_loops(G.move[0]) == 1 && same(pos(), &want));
+        setup("b2", "b3", 0);
+        CHECK(trip(&G, 0, "b2xb3", &played) && played == 1 && sk_loops(G.move[0]) == 1 && same(pos(), &want));
+    }
+
+    /* the readers' lenient forms: both take a step written "b2c3" or "b2xc3" and a capture written "a2-b3" or "a2b3";
+     * script() also reads two moves with a space between, leaves spaces around a move, and plays a move before
+     * failing on what follows it. None round-trips. */
+    sk_new(&G);
+    CHECK(refused("b2c3", 0) && refused("b2xc3", 0) && refused("b2-c3 ", 1) && refused(" b2-c3", 1));
+    CHECK(refused("b2-c3 e5-e4", 2) && refused("b2-c3 zz", 1) && refused("b2-c3 b2-c3", 1));
+    CHECK(refused("b2-c3-", 0) && refused("b2--c3", 0) && refused("b2-c3e5-e4", 0) && refused("b2:c3", 0));
+    CHECK(refused("B2-C3", 0) && refused("a0-a1", 0) && refused("g1-g2", 0) && refused("b2-b4", 0));
+    CHECK(refused("b2", 0) && refused("b2-", 0) && refused("b2-c", 0) && refused("", 0) && refused("e5-e4", 0));
+    setup("a2", "b3", 0);
+    CHECK(refused("a2-b3", 0) && refused("a2b3", 0) && refused("a2xb4", 0) && G.ply == 0);
+    setup("a1", "a2 b1 b2", 0);                 /* the game over: nothing read */
+    CHECK(sk_winner(&G) == 1 && refused("a1xb2", 0) && refused("a1-b2", 0));
+}
+
 int main(void)
 {
     test_board();
@@ -219,6 +363,7 @@ int main(void)
     test_optional();
     test_ends();
     test_game();
+    test_notation();
     printf("surakarta: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

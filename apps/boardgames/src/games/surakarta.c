@@ -112,6 +112,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, as the bot writes them (sk_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.ply) sk_move_text(G.move[i], move, cap);
+    return G.ply;
+}
+
 /* ---- the bot (surakarta_bot.c) ----------------------------------------------------------------------------------- */
 const skgame *surakarta_live(void) { return &G; }
 
@@ -394,6 +401,6 @@ static const game surakarta_game = {
     .id = "surakarta", .order = 235, .variants = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(surakarta_game)

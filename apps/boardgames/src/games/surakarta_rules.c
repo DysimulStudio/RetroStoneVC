@@ -186,3 +186,19 @@ int sk_script(skgame *g, const char *s)
     }
     return 1;
 }
+
+int sk_move_text(skmove m, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (cap < 6 || m.from < 0 || m.from >= SK_POINTS || m.to < 0 || m.to >= SK_POINTS || m.circuit < -1 ||
+        m.circuit > 1)
+        return 0;
+    out[0] = (char)('a' + sk_x(m.from));
+    out[1] = (char)('1' + sk_y(m.from));
+    out[2] = m.circuit >= 0 ? 'x' : '-';
+    out[3] = (char)('a' + sk_x(m.to));
+    out[4] = (char)('1' + sk_y(m.to));
+    out[5] = 0;
+    return 5;
+}

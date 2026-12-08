@@ -77,6 +77,9 @@ skstatus sk_status(const skgame *g);
 /* the winner (0, 1), -1 while the game goes on, 2 a draw */
 int  sk_winner(const skgame *g);
 int  sk_script(skgame *g, const char *moves);   /* plays moves in the notation above; 0: one is bad */
+/* m written as the bot writes it ("b2-c3" a step, "b2xe5" a capture: its two points, not its run): its length; 0
+ * (and "" when cap > 0): not a move, or cap < 6 */
+int  sk_move_text(skmove m, char *out, int cap);
 #define sk_pos(g) (&(g)->pos[(g)->ply])
 
 /* the bot (surakarta_bot.c, bots.h), and what the screen (surakarta.c) gives it; a headless test defines those two */
