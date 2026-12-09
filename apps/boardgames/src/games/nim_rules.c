@@ -142,7 +142,10 @@ int nim_script(nim_game *g, const char *s)
             for (s++; *s >= '0' && *s <= '7'; s++) mask |= 1 << (*s - '0');
         } else {
             int k = 0;
-            for (; *s >= '0' && *s <= '9'; s++) k = 10 * k + (*s - '0');
+            for (; *s >= '0' && *s <= '9'; s++) {
+                k = 10 * k + (*s - '0');
+                if (k > NIM_LONG) return 0;
+            }
             if (k < 1 || k > nim_count(g->mask[row])) return 0;
             mask = rightmost(g->mask[row], k);
         }
