@@ -3585,12 +3585,13 @@ static int remote_open(const char *path)
     int g = n >= 0 && remote_parse_head(b, (size_t)n, &h) ? find_game(h.game) : -1;
     /* out: none yet (each launch begins it); the game built here, with its variant, its seats, its notation */
     if (g < 0 || remote_size(remote_dir, "out") != -1 || locked(g) || h.variant >= games[g]->variants ||
-        players_of(g) != h.seats || !games[g]->history || !games[g]->script) {
+        !(player_counts(g) >> h.seats & 1) || !games[g]->history || !games[g]->script) {
         remote_broken(0);
         return 0;
     }
     remote_here = h.here;
     remotemask = ((1u << h.seats) - 1) & ~(1u << h.here);
+    nplayers[g] = h.seats;                      /* (this run only: remember_game keeps nothing while remotemask is set) */
     seed_random(h.seed);                        /* (the same start as the other device's: Chess960's) */
     open_game(g, h.variant);
     int bad = cur != g || screen != SCR_GAME || remote_load();
