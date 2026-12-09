@@ -3591,7 +3591,9 @@ static int remote_open(const char *path)
     }
     remote_here = h.here;
     remotemask = ((1u << h.seats) - 1) & ~(1u << h.here);
-    nplayers[g] = h.seats;                      /* (this run only: remember_game keeps nothing while remotemask is set) */
+    /* the head's count, for this run only: remotemask is never cleared once set, so remember_game keeps nothing of it,
+     * even should the native side be started a second time in the same process */
+    nplayers[g] = h.seats;
     seed_random(h.seed);                        /* (the same start as the other device's: Chess960's) */
     open_game(g, h.variant);
     int bad = cur != g || screen != SCR_GAME || remote_load();
