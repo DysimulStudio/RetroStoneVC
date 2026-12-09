@@ -2,7 +2,7 @@
  * Chinese checkers' rules test (src/games/halma_rules.c, no SDL): the 121 holes and their neighbours, the notation,
  * steps, single and chained jumps over both colours, no hole visited twice, the win, the anti-blocking rule, undo,
  * whole games played greedily (always won, all undone); three, four and six players: the star's points, the start, the
- * turn round the star, the wins, passing when walled in, greedy games.
+ * turn round the star, the wins, passing when walled in, greedy games; the notation's round trip (history()).
  * MIT licence, (c) 2026 Pierre-Louis Boyer (8BCraft).
  */
 #include <stdio.h>
@@ -433,6 +433,281 @@ static void test_players_games(void)
         }
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (halma.c: hl_move_text of that move) writes the same text back. The shell's two readers, script() (a
+ * game's moves at its start: hl_script) and halma_show() (the bot's play: in play), history() and the bot's writer
+ * (halma_bot.c), copied from halma.c and halma_bot.c (SDL there). */
+static int read_show(hl_game *g, const char *move)
+{
+    int la, lb = 0, from = hl_hole(move, &la), to = from < 0 || move[la] != '-' ? -1 : hl_hole(move + la + 1, &lb);
+    int reach[HL_HOLES], n = to < 0 || move[la + 1 + lb] || hl_status(g) != HL_PLAY ? 0 : hl_targets(g, from, reach);
+    for (int i = 0; i < n; i++)
+        if (reach[i] == to) {
+            hl_path p;                          /* (move_to: a way refused is a sound, the text taken all the same) */
+            if (hl_route(g, from, to, &p)) hl_play(g, &p);
+            return 1;
+        }
+    return 0;
+}
+
+static int history_of(const hl_game *g, int i, char *move, int cap)
+{
+    if (move && cap > 0) move[0] = 0;
+    if (move && i >= g->ply - g->nhist && i >= 0 && i < g->ply)
+        hl_move_text(&g->hist[g->nhist - (g->ply - i)], move, cap);
+    return g->ply;
+}
+
+static void bot_text(int from, int to, char *move, int cap)
+{
+    char a[4], b[4];
+    hl_name(from, a);
+    hl_name(to, b);
+    snprintf(move, (size_t)cap, "%s-%s", a, b);
+}
+
+/* s read on g (show: by halma_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the shell takes a refused text's moves back; the caller here) */
+static int trip(hl_game *g, int show, const char *s, int *played)
+{
+    int before = g->ply, took = show ? read_show(g, s) : hl_script(g, s);
+    char m[64] = "";
+    *played = g->ply - before;
+    if (took && *played == 1) history_of(g, before, m, sizeof m);
+    return took && *played == 1 && history_of(g, -1, NULL, 0) == before + 1 && !strcmp(m, s);
+}
+
+/* the marble on `from` to `to` (hl_route's way) by its text, read by both readers: that move, the turn to the other,
+ * taken back; the text is the bot's. *hops: the jumps of the way (0: a step); *len: the text's length */
+static int trips_to(int from, int to, int *hops, int *len)
+{
+    hl_path p;
+    char t[8], bt[16];
+    uint8_t want[HL_HOLES], was[HL_HOLES];
+    if (!hl_route(&G, from, to, &p)) return 0;
+    *len = hl_move_text(&p, t, sizeof t);       /* (exactly the room it asks for) */
+    bot_text(from, to, bt, sizeof bt);
+    int nb[6], k = hl_around(from, nb);
+    *hops = p.n == 2 && has(nb, k, to) ? 0 : p.n - 1;
+    if (*len < 5 || *len > 7 || *len != (int)strlen(t) || strcmp(t, bt)) return 0;
+    memcpy(was, G.cell, sizeof was);
+    memcpy(want, G.cell, sizeof want);
+    want[to] = want[from];
+    want[from] = HL_EMPTY;
+    int turn = G.turn;
+    for (int show = 0; show < 2; show++) {
+        int before = G.ply, played, took = trip(&G, show, t, &played);
+        const hl_path *last = hl_last(&G);
+        int good = took && !memcmp(G.cell, want, sizeof want) && G.turn == 1 - turn && G.ply == before + 1 && last &&
+                   last->hole[0] == from && last->hole[last->n - 1] == to;
+        while (played-- > 0) hl_undo(&G);
+        if (!good || G.ply != before || G.turn != turn || memcmp(G.cell, was, sizeof was)) return 0;
+    }
+    return 1;
+}
+
+/* a fixed game (each side the move that goes furthest towards the far tip, the chance between equals from a fixed
+ * seed) to its end; at every position every marble's every hl_targets hole, by its text, read back by both readers to
+ * exactly that move. The moves checked, or -1; *chains: those of three jumps or more, *long_texts: of 7 characters */
+static int round_trips(int *positions, int *chains, int *long_texts)
+{
+    unsigned rng = 4242;
+    int checked = 0;
+    hl_new(&G);
+    *positions = *chains = *long_texts = 0;
+    while (hl_status(&G) == HL_PLAY && G.ply < 600) {
+        int p = hl_turn(&G), tip = p ? 0 : HL_HOLES - 1, bf = -1, bt = -1, best = -(1 << 30);
+        (*positions)++;
+        for (int h = 0; h < HL_HOLES; h++) {
+            if (G.cell[h] != p + 1) continue;
+            int to[HL_HOLES], k = hl_targets(&G, h, to);
+            for (int i = 0; i < k; i++, checked += 2) {
+                int hops, len;
+                if (!trips_to(h, to[i], &hops, &len)) {
+                    char a[4], b[4];
+                    hl_name(h, a);
+                    hl_name(to[i], b);
+                    printf("halma round trip: %s-%s at ply %d\n", a, b, G.ply);
+                    fflush(stdout);
+                    return -1;
+                }
+                *chains += hops >= 3;
+                *long_texts += len == 7;
+                rng = rng * 1103515245u + 12345u;
+                int gain = 8 * (dist(h, tip) - dist(to[i], tip) - 10 * (hl_goal(p, h) && !hl_goal(p, to[i])));
+                gain += (int)(rng >> 16) % 3;
+                if (gain > best) best = gain, bf = h, bt = to[i];
+            }
+        }
+        hl_path path;
+        if (bf < 0 || !hl_route(&G, bf, bt, &path) || !hl_play(&G, &path)) return -1;
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, or refuse, read by both on the game as it is: 1 when the round trip
+ * refuses it, script() played at least `least` moves of it, and the game is back where it was once they are taken
+ * back */
+static int refused(const char *s, int least)
+{
+    int all = 1, ply = G.ply, turn = G.turn;
+    uint8_t was[HL_HOLES];
+    memcpy(was, G.cell, sizeof was);
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(&G, show, s, &played) && (show || played >= least);
+        while (played-- > 0) hl_undo(&G);
+        all &= G.ply == ply && G.turn == turn && !memcmp(G.cell, was, sizeof was);
+    }
+    return all;
+}
+
+/* a way written whole, "e9-i9-k11-g11" */
+static void path_text(const hl_path *p, char *out)
+{
+    out[0] = 0;
+    for (int i = 0; i < p->n; i++) {
+        char a[4];
+        hl_name(p->hole[i], a);
+        if (i) strcat(out, "-");
+        strcat(out, a);
+    }
+}
+
+static void test_notation(void)
+{
+    static hl_game copy;
+    hl_path p;
+    char t[64] = "x";
+    int played;
+
+    /* the writer: the two ends, the bot's form; nothing past its room or off the star */
+    hl_new(&G);
+    CHECK(hl_route(&G, at("d4"), at("h5"), &p) && hl_move_text(&p, t, 8) == 5 && !strcmp(t, "d4-h5"));
+    CHECK(hl_route(&G, at("c3"), at("i5"), &p) && p.n == 2 && hl_move_text(&p, t, 8) == 5 && !strcmp(t, "c3-i5"));
+    hl_path top = {2, {(uint8_t)at("a14"), (uint8_t)at("e13")}};
+    CHECK(hl_move_text(&top, t, 8) == 7 && !strcmp(t, "a14-e13"));
+    t[0] = 'x';
+    CHECK(hl_move_text(&top, t, 7) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(hl_move_text(&p, t, 1) == 0 && !t[0] && hl_move_text(&p, NULL, 8) == 0 && hl_move_text(&p, t, 0) == 0);
+    t[0] = 'x';
+    CHECK(hl_move_text(NULL, t, 8) == 0 && !t[0]);
+    hl_path one = {1, {0}}, off = {2, {0, HL_HOLES}}, none = {0, {0}};
+    t[0] = 'x';
+    CHECK(hl_move_text(&one, t, 8) == 0 && !t[0] && hl_move_text(&off, t, 8) == 0 && !t[0] &&
+          hl_move_text(&none, t, 8) == 0 && !t[0]);
+
+    /* every move of every position of a fixed game, by both readers */
+    int positions, chains, long_texts, moves = round_trips(&positions, &chains, &long_texts);
+    int st = hl_status(&G);
+    printf("halma round trip: %d positions, %d moves read back, %d chains of three jumps or more and %d texts of 7 "
+           "characters among them, ended %d at ply %d\n", positions, moves, chains, long_texts, st, G.ply);
+    CHECK(moves > 0 && positions > 40 && chains > 0 && long_texts > 0 && (st == HL_WIN0 || st == HL_WIN1));
+    /* the whole game sent: every move's text, played again from the start by the two readers in turn */
+    int n = history_of(&G, -1, NULL, 0), again = 1;
+    CHECK(n == G.ply && n == G.nhist);
+    hl_new(&copy);
+    for (int i = 0; i < n && again; i++) {
+        history_of(&G, i, t, sizeof t);
+        int before = copy.ply;
+        again = trip(&copy, i % 2, t, &played) && copy.ply == before + 1;
+    }
+    CHECK(again && copy.ply == n && !memcmp(copy.cell, G.cell, sizeof G.cell) && hl_status(&copy) == st);
+    t[0] = 'x';
+    CHECK(history_of(&G, n, t, sizeof t) == n && !t[0]);
+    t[0] = 'x';
+    CHECK(history_of(&G, -1, t, sizeof t) == n && !t[0]);
+    int over = 0;                               /* the game over: a step of the side to move, not taken */
+    for (int h = 0; h < HL_HOLES && !over; h++) {
+        int nb[6], k = G.cell[h] == hl_turn(&G) + 1 ? hl_around(h, nb) : 0;
+        for (int i = 0; i < k && !over; i++)
+            if (!G.cell[nb[i]]) {
+                bot_text(h, nb[i], t, sizeof t);
+                CHECK(refused(t, 0));
+                over = 1;
+            }
+    }
+    CHECK(over);
+
+    /* the sent forms, by both readers */
+    hl_new(&G);
+    CHECK(trip(&G, 0, "d4-h5", &played) && trip(&G, 1, "a14-e13", &played) && trip(&G, 1, "c3-d4", &played) &&
+          trip(&G, 0, "a15-a14", &played) && G.ply == 4);
+
+    /* refused, from the start: what the readers take in part, what is not a move, what is not this seat's */
+    hl_new(&G);
+    CHECK(refused("d4-h5 a14-e13", 2) && refused("d4-h5a14-e13", 0) && refused("d4-h5 ", 1) &&
+          refused(" d4-h5", 1) && refused("d4-h5 zz", 1));
+    CHECK(refused("d4h5", 0) && refused("d4-h5-", 0) && refused("d4--h5", 0) && refused("d4-d4", 0) &&
+          refused("a01-a2", 0) && refused("d04-h5", 0) && refused("d4-h05", 0) && refused("a18-a17", 0) &&
+          refused("n5-m5", 0) && refused("D4-H5", 0) && refused("d4", 0) && refused("d4-", 0) && refused("", 0) &&
+          refused("-", 0) && refused("d4-d6", 0) && refused("a1-a2", 0) && refused("d4:h5", 0));
+    CHECK(refused("a14-e13", 0) && refused("b14-f13", 0));   /* the other seat's marbles */
+    CHECK(trip(&G, 0, "d4-h5", &played));       /* (and the first is still there to take) */
+
+    /* refused: the full way of a chain of three jumps, sent for its two ends (script() plays it) */
+    bare(0);
+    put(0, 8, HL_IVORY);
+    put(2, 8, HL_EBONY);
+    put(5, 9, HL_IVORY);
+    put(4, 10, HL_EBONY);
+    CHECK(hl_route(&G, hl_at(0, 8), hl_at(2, 10), &p) && p.n == 4);
+    path_text(&p, t);
+    CHECK(strlen(t) > 7 && refused(t, 1));
+    char ends[8];
+    CHECK(hl_move_text(&p, ends, sizeof ends) > 0 && trip(&G, 1, ends, &played) && hl_last(&G)->n == 4 &&
+          hl_undo(&G) && trip(&G, 0, ends, &played) && hl_undo(&G));
+
+    /* refused: a longer way between the same two ends (two jumps where one does) */
+    bare(0);
+    put(-2, 6, HL_IVORY);
+    put(0, 6, HL_EBONY);
+    put(-1, 7, HL_EBONY);
+    put(1, 7, HL_EBONY);
+    hl_path longer = {3, {(uint8_t)hl_at(-2, 6), (uint8_t)hl_at(2, 6), (uint8_t)hl_at(0, 8)}};
+    CHECK(hl_valid(&G, &longer) && hl_route(&G, hl_at(-2, 6), hl_at(0, 8), &p) && p.n == 2);
+    path_text(&longer, t);
+    CHECK(refused(t, 1));
+    CHECK(hl_move_text(&longer, ends, sizeof ends) == hl_move_text(&p, t, sizeof t) && !strcmp(ends, t) &&
+          trip(&G, 0, t, &played) && hl_last(&G)->n == 2);
+}
+
+/* past HL_HIST moves: the oldest forgotten, written "", the count still every move played */
+static void test_forgotten(void)
+{
+    int a[2] = {-1, -1}, b[2] = {-1, -1}, ok = 1;
+    hl_new(&G);
+    for (int i = 0; i < HL_HIST + 6 && ok; i++) {   /* each side steps one marble there and back */
+        int pl = hl_turn(&G);
+        if (a[pl] < 0)
+            for (int h = 0; h < HL_HOLES && a[pl] < 0; h++) {
+                int to[HL_HOLES];
+                if (G.cell[h] == pl + 1 && hl_targets(&G, h, to)) a[pl] = h, b[pl] = to[0];
+            }
+        hl_path p;
+        int from = (i / 2) % 2 ? b[pl] : a[pl], to = (i / 2) % 2 ? a[pl] : b[pl];
+        ok = a[pl] >= 0 && hl_route(&G, from, to, &p) && hl_play(&G, &p);
+    }
+    CHECK(ok && G.ply == HL_HIST + 6 && G.nhist == HL_HIST && history_of(&G, -1, NULL, 0) == HL_HIST + 6);
+    char t[64], want[16];
+    int forgot = 1, kept = 1;
+    for (int i = 0; i < G.ply; i++) {
+        t[0] = 'x';
+        int pl = i % 2, k = (i / 2) % 2;
+        forgot &= history_of(&G, i, t, sizeof t) == G.ply;
+        if (i < 6) forgot &= !t[0];
+        else {
+            bot_text(k ? b[pl] : a[pl], k ? a[pl] : b[pl], want, sizeof want);
+            kept &= !strcmp(t, want);
+        }
+    }
+    CHECK(forgot && kept);
+    int played;                                 /* the next move still read back */
+    bot_text((G.ply / 2) % 2 ? b[0] : a[0], (G.ply / 2) % 2 ? a[0] : b[0], want, sizeof want);
+    CHECK(trip(&G, 1, want, &played) && G.ply == HL_HIST + 7);
+}
+
 int main(void)
 {
     test_board();
@@ -446,6 +721,8 @@ int main(void)
     test_players_win();
     test_players_pass();
     test_players_games();
+    test_notation();
+    test_forgotten();
     printf("halma: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

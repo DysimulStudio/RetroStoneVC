@@ -319,3 +319,19 @@ int hl_script(hl_game *g, const char *s)
     }
     return 1;
 }
+
+int hl_move_text(const hl_path *p, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (!p || cap < 8 || p->n < 2 || p->n > HL_HOLES || p->hole[0] >= HL_HOLES || p->hole[p->n - 1] >= HL_HOLES)
+        return 0;
+    char a[4], b[4];
+    hl_name(p->hole[0], a);
+    hl_name(p->hole[p->n - 1], b);
+    int la = (int)strlen(a), lb = (int)strlen(b);
+    memcpy(out, a, (size_t)la);
+    out[la] = '-';
+    memcpy(out + la + 1, b, (size_t)lb + 1);
+    return la + 1 + lb;
+}

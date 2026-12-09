@@ -92,6 +92,9 @@ int hl_arrived(const hl_game *g, int player);   /* the player's marbles in the p
 int hl_hole(const char *s, int *len);           /* "e5": the hole (len: its length), else -1 */
 void hl_name(int h, char out[4]);
 int hl_script(hl_game *g, const char *s);       /* plays "c4-c5 ..."; 0: a bad or illegal move */
+/* a move written as the bot writes it, its first and last holes ("d4-i5", "a14-e13"): its length; 0 (and "" when
+ * cap > 0): not a move on the star, or cap < 8 */
+int hl_move_text(const hl_path *p, char *out, int cap);
 
 /* the bot (halma_bot.c, bots.h) */
 const hl_game *halma_live(void);                /* the game on the screen, read-only: the bot copies it at entry */

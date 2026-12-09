@@ -101,6 +101,15 @@ static int script(const char *s)
     return hl_script(&G, s);
 }
 
+/* the moves since the start in that notation, as the bot writes them (hl_move_text; "": one forgotten, more than
+ * HL_HIST back): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && cap > 0) move[0] = 0;
+    if (move && i >= G.ply - G.nhist && i >= 0 && i < G.ply) hl_move_text(&G.hist[G.nhist - (G.ply - i)], move, cap);
+    return G.ply;
+}
+
 /* the bot's side (halma_bot.c): the game to copy, and its move ("c4-e6": the marble's hole and the hole it reaches)
  * played as a tap plays it, hop by hop */
 const hl_game *halma_live(void) { return &G; }
@@ -451,7 +460,7 @@ static const game halma_game = {
     .id = "halma", .order = 250, .variants = 1,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
     .players = 1u << 2 | 1u << 3 | 1u << 4 | 1u << 6, .home = home,
 };
 REGISTER_GAME(halma_game)
