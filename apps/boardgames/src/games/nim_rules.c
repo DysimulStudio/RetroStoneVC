@@ -153,3 +153,24 @@ int nim_script(nim_game *g, const char *s)
     }
     return 1;
 }
+
+int nim_move_text(const nim_game *g, int i, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (!g || cap < 11 || i < 0 || i >= g->n || i >= NIM_MAX_MOVES) return 0;
+    nim_move m = g->move[i];
+    if (m.row >= g->rows || !m.mask) return 0;
+    int before = (1 << g->start[m.row]) - 1, c = nim_count(m.mask), k = 0;
+    for (int j = 0; j < i; j++)                 /* the row as move i found it */
+        if (g->move[j].row == m.row) before &= ~g->move[j].mask;
+    out[k++] = (char)('a' + m.row);
+    if (rightmost((uint8_t)before, c) == m.mask) out[k++] = (char)('0' + c);
+    else {
+        out[k++] = ':';
+        for (int p = 0; p < 8; p++)
+            if (m.mask >> p & 1) out[k++] = (char)('0' + p);
+    }
+    out[k] = 0;
+    return k;
+}

@@ -140,6 +140,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, as the bot writes them where it can (nim_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.n) nim_move_text(&G, i, move, cap);
+    return G.n;
+}
+
 /* ---- pictures ---------------------------------------------------------------------------------------------------- */
 /* a match standing up in a picture w x h (its length h): the stick, the red head at the top */
 static void match_pic(int w, int h, uint8_t *o)
@@ -338,6 +345,6 @@ static const game nim_game_def = {
     .id = "nim", .order = 255, .variants = NIM_VARIANTS,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(nim_game_def)

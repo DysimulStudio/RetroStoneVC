@@ -1,7 +1,7 @@
 /*
  * The Marienbad game (Nim): the rules' test (src/games/nim_rules.c). The layouts (Marienbad's 1 3 5 7, the random
  * ones), legal and illegal takes, the turn, misere and normal play's ends, undo, the notation, the winning strategy,
- * and whole random games from seeds. No SDL.
+ * and whole random games from seeds; the count read bounded, the notation's round trip (history()). No SDL.
  * MIT licence, (c) 2026 Pierre-Louis Boyer (8BCraft).
  */
 #include <stdio.h>
@@ -156,6 +156,192 @@ static int long_refused(int digits, char fill)
     return ok;
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (nim.c: nim_move_text of that move) writes the same text back. The shell's two readers, script() (a
+ * game's moves at its start: nim_script) and nim_show() (the bot's play: in play), history() and the bot's writer
+ * (nim_bot.c), copied from nim.c and nim_bot.c (SDL there). */
+static int read_show(nim_game *g, const char *move)
+{
+    nim_game t = *g;
+    if (nim_status(g) != NIM_PLAY || !nim_script(&t, move) || t.n != g->n + 1) return 0;
+    nim_play(g, t.move[g->n].row, t.move[g->n].mask);   /* (take: a take refused is a sound, the text taken) */
+    return 1;
+}
+
+static int history_of(const nim_game *g, int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < g->n) nim_move_text(g, i, move, cap);
+    return g->n;
+}
+
+static void bot_text(int row, int take, char *move, int cap) { snprintf(move, (size_t)cap, "%c%d", 'a' + row, take); }
+
+/* s read on g (show: by nim_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the caller takes them back) */
+static int trip(nim_game *g, int show, const char *s, int *played)
+{
+    int before = g->n, took = show ? read_show(g, s) : nim_script(g, s);
+    char m[64] = "";
+    *played = g->n - before;
+    if (took && *played == 1) history_of(g, before, m, sizeof m);
+    return took && *played == 1 && history_of(g, -1, NULL, 0) == before + 1 && !strcmp(m, s);
+}
+
+/* the take of `mask` from `row` by its text, read by both readers to exactly that take, then taken back; the text is
+ * the bot's when the take is the rightmost matches. *counted: written as a count */
+static int trips_to(nim_game *g, int row, int mask, int *counted)
+{
+    char t[11], bt[16];
+    nim_game was = *g, want = *g;
+    if (!nim_play(&want, row, mask)) return 0;
+    int len = nim_move_text(&want, g->n, t, sizeof t);   /* (exactly the room it asks for) */
+    *counted = old_rightmost(g->mask[row], nim_count((uint8_t)mask)) == mask;
+    bot_text(row, nim_count((uint8_t)mask), bt, sizeof bt);
+    if (len < 2 || len > 10 || len != (int)strlen(t) || (*counted ? strcmp(t, bt) : t[1] != ':')) return 0;
+    for (int show = 0; show < 2; show++) {
+        int played, took = trip(g, show, t, &played), good = took && same_game(g, &want);
+        while (played-- > 0) nim_undo(g);
+        if (!good || !same_game(g, &was)) return 0;
+    }
+    return 1;
+}
+
+/* fixed games of `variant` from seeds 1..seeds, move (7 * n + 3) mod the legal count; at every position every row's
+ * every non-empty set of the matches left read back by both readers. The takes checked, or -1; *counts: those
+ * written as a count, *places: as places, *longest: the longest text */
+static int round_trips(int variant, int seeds, int *positions, int *counts, int *places, int *longest)
+{
+    int checked = 0;
+    for (int seed = 1; seed <= seeds; seed++) {
+        nim_game g, again;
+        nim_new(&g, variant, (uint32_t)seed);
+        while (nim_status(&g) == NIM_PLAY) {
+            int legal = 0;
+            (*positions)++;
+            for (int r = 0; r < g.rows; r++)
+                for (int m = g.mask[r]; m; m = (m - 1) & g.mask[r], legal++, checked += 2) {
+                    int counted;
+                    char t[11];
+                    if (!trips_to(&g, r, m, &counted)) {
+                        printf("nim round trip: variant %d seed %d move %d row %d mask %#x\n", variant, seed, g.n, r, m);
+                        fflush(stdout);
+                        return -1;
+                    }
+                    *counts += counted;
+                    *places += !counted;
+                    nim_game w = g;
+                    nim_play(&w, r, m);
+                    int len = nim_move_text(&w, g.n, t, sizeof t);
+                    if (len > *longest) *longest = len;
+                }
+            int k = (int)((7u * (unsigned)g.n + 3u + 13u * (unsigned)seed) % (unsigned)legal);
+            for (int r = 0; r < g.rows; r++)
+                for (int m = g.mask[r]; m; m = (m - 1) & g.mask[r])
+                    if (k-- == 0) nim_play(&g, r, m);
+        }
+        /* the whole game sent: every move's text played again from the same start, the two readers in turn */
+        nim_new(&again, variant, (uint32_t)seed);
+        int n = history_of(&g, -1, NULL, 0), ok = n == g.n;
+        for (int i = 0; i < n && ok; i++) {
+            char t[64] = "";
+            int played;
+            history_of(&g, i, t, sizeof t);
+            ok = trip(&again, i % 2, t, &played);
+        }
+        if (!ok || !same_game(&again, &g) || nim_status(&again) != nim_status(&g)) return -1;
+    }
+    return checked;
+}
+
+/* a form the readers take, wholly or in part, or refuse, read by both on g: 1 when the round trip refuses it,
+ * script() played at least `least` moves of it, and g is as it was once they are taken back */
+static int refused(nim_game *g, const char *s, int least)
+{
+    int all = 1;
+    nim_game was = *g;
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(g, show, s, &played) && (show || played >= least);
+        while (played-- > 0) nim_undo(g);
+        all &= same_game(g, &was);
+    }
+    return all;
+}
+
+static int text_is(const nim_game *g, int i, const char *want)
+{
+    char t[11] = "x";
+    return nim_move_text(g, i, t, sizeof t) == (int)strlen(want) && !strcmp(t, want);
+}
+
+static void notation(void)
+{
+    nim_game g;
+    char t[16] = "x";
+    int played;
+
+    /* the writer: the count when the take is the rightmost matches left, else the places, from the left */
+    nim_new(&g, NIM_MARIENBAD, 1);
+    CHECK(nim_script(&g, "d:56 d:4 c:0 c:24 b3 a1 d:13") && g.n == 7);
+    CHECK(text_is(&g, 0, "d2") && text_is(&g, 1, "d1") && text_is(&g, 2, "c:0") && text_is(&g, 3, "c:24") &&
+          text_is(&g, 4, "b3") && text_is(&g, 5, "a1") && text_is(&g, 6, "d:13"));
+    nim_new(&g, NIM_MARIENBAD, 1);
+    CHECK(nim_script(&g, "d:0123456") && text_is(&g, 0, "d7") && nim_undo(&g) && nim_script(&g, "d:012345") &&
+          text_is(&g, 0, "d:012345"));
+    t[0] = 'x';
+    CHECK(nim_move_text(&g, 0, t, 10) == 0 && !t[0] && nim_move_text(&g, 0, NULL, 11) == 0);
+    t[0] = 'x';
+    CHECK(nim_move_text(&g, 1, t, 11) == 0 && !t[0] && nim_move_text(&g, -1, t, 11) == 0 && !t[0] &&
+          nim_move_text(&g, 0, t, 0) == 0);
+    t[0] = 'x';
+    CHECK(nim_move_text(NULL, 0, t, 11) == 0 && !t[0]);
+
+    /* every take of every position of fixed games, each variant, by both readers; the whole games sent */
+    for (int v = 0; v < NIM_VARIANTS; v++) {
+        int positions = 0, counts = 0, places = 0, longest = 0;
+        int moves = round_trips(v, v < NIM_RANDOM ? 4 : 60, &positions, &counts, &places, &longest);
+        printf("nim round trip, variant %d: %d positions, %d takes read back, %d written as a count and %d as places, "
+               "the longest %d characters\n", v, positions, moves, counts, places, longest);
+        /* (a take of a whole row is its rightmost matches: written as places, 7 of a row of 8 at most, 9 characters) */
+        CHECK(moves > 0 && positions > 10 && counts > 0 && places > 0 && longest == (v < NIM_RANDOM ? 8 : 9));
+    }
+
+    /* the random rows: the same from the same seed, misere or normal */
+    int same = 1;
+    for (uint32_t seed = 0; seed < 200; seed++) {
+        nim_game a, b, c;
+        nim_new(&a, NIM_RANDOM, seed * 7919u);
+        nim_new(&b, NIM_RANDOM, seed * 7919u);
+        nim_new(&c, NIM_RANDOM_NORMAL, seed * 7919u);
+        same &= same_game(&a, &b) && a.rows == c.rows && !memcmp(a.start, b.start, sizeof a.start) &&
+                !memcmp(a.start, c.start, sizeof a.start);
+    }
+    CHECK(same);
+
+    /* the sent forms, by both readers */
+    nim_new(&g, NIM_MARIENBAD, 1);
+    CHECK(trip(&g, 0, "d3", &played) && trip(&g, 1, "b:0", &played) && trip(&g, 1, "d:02", &played) &&
+          trip(&g, 0, "c5", &played) && g.n == 4);
+
+    /* refused: forms the readers take, wholly or in part, written otherwise; what is not a take */
+    nim_new(&g, NIM_MARIENBAD, 1);
+    CHECK(refused(&g, "d03", 1) && refused(&g, "d:456", 1) && refused(&g, "d:310", 1) && refused(&g, "d:0013", 1) &&
+          refused(&g, "b:001", 1) && refused(&g, "d:6543210", 1) && refused(&g, "d00000000003", 1));
+    CHECK(refused(&g, "d3c2", 2) && refused(&g, "b:01c2", 2) && refused(&g, "d3 c2", 2) && refused(&g, "d3 ", 1) &&
+          refused(&g, " d3", 1) && refused(&g, "d3x", 1));
+    CHECK(refused(&g, "d", 0) && refused(&g, "d0", 0) && refused(&g, "d:", 0) && refused(&g, "d:8", 0) &&
+          refused(&g, "e1", 0) && refused(&g, "b:310", 0) && refused(&g, "b:0013", 0) && refused(&g, "d8", 0) &&
+          refused(&g, "D3", 0) && refused(&g, "", 0) && refused(&g, ":", 0) && refused(&g, "d-3", 0) &&
+          refused(&g, "d99999999999999999999", 0) && refused(&g, "a2", 0));
+    CHECK(trip(&g, 0, "d3", &played));          /* (and the first is still there to take) */
+    CHECK(refused(&g, "d:6", 0) && refused(&g, "d:3", 1) && trip(&g, 1, "d1", &played) &&
+          text_is(&g, 1, "d1") && g.mask[3] == 0x07);
+    /* the game over: nothing more taken */
+    nim_new(&g, NIM_MARIENBAD, 1);
+    CHECK(nim_script(&g, "a1 b3 c5 d7") && nim_status(&g) != NIM_PLAY && refused(&g, "d1", 0) &&
+          refused(&g, "a1", 0));
+}
+
 int main(void)
 {
     nim_game g;
@@ -273,6 +459,8 @@ int main(void)
     nim_new(&g, NIM_MARIENBAD, 1);
     CHECK(nim_script(&g, "d03") && g.n == 1 && g.mask[3] == 0x0f && nim_script(&g, "c0000000000002") &&
           g.mask[2] == 0x07);
+
+    notation();
 
     printf("nim: %d checks, %d failed\n", checks, failed);
     return failed != 0;

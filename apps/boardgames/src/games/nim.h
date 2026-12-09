@@ -46,6 +46,9 @@ int  nim_status(const nim_game *g);             /* NIM_* */
 /* the move that leaves a position its mover's opponent cannot win (misere or normal); 0: none, every move loses */
 int  nim_best(const nim_game *g, int *row, int *mask);
 int  nim_script(nim_game *g, const char *moves);   /* 0: a move is bad */
+/* move i written as the bot writes it when that says it all, the count ("d3": the rightmost matches left in the row);
+ * else the places, from the left ("b:013"): its length; 0 (and "" when cap > 0): no move i, or cap < 11 */
+int  nim_move_text(const nim_game *g, int i, char *out, int cap);
 
 /* the bot (nim_bot.c, bots.h), and what the screen (nim.c) gives it; a headless test defines those two */
 const nim_game *nim_live(void);                 /* the game on the screen, read-only: the bot copies it at entry */
