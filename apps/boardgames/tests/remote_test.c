@@ -334,6 +334,7 @@ static void head_games(void)
         {"breakthrough", 0}, {"hex", 2}, {"baghchal", 0}, {"jungle", 0}, {"surakarta", 0}, {"tafl", 2},
         {"rithmomachia", 2}, {"spread", 3}, {"konane", 2}, {"ygame", 2}, {"alquerque", 0}, {"foxgeese", 0},
         {"lasca", 0}, {"morris", 2}, {"fanorona", 0}, {"marblepush", 2}, {"halma", 0}, {"nim", 3},
+        {"mancala", 0}, {"tictactoe", 0}, {"gomoku", 1}, {"havannah", 3},
     };
     /* games with history() that are not on the table; games without it; ids near one on it; an empty id; 16
      * characters */
@@ -344,6 +345,7 @@ static void head_games(void)
         "tafls", "hnefatafl", "y", "Ygame", "ygam", "baghcha", "Jungle", "surakart", "rithmomachi",
         "rithmomachias", "spread ", "konane1", "chess960", "Morris", "morris ", "fox", "marble", "Lasca",
         "foxgeese ", "alquerqu", "fanoronas", "marblepush1", "Halma", "halma ", "nim1", "marienbad", "accordion",
+        "Mancala", "oware", "kalah", "gomoku ", "ringandfork",
     };
     char what[96];
     remote_head h;
@@ -361,6 +363,10 @@ static void head_games(void)
         snprintf(what, sizeof what, "game '%s' refused", off[i]);
         CHECK_ROW(!head_of(off[i], 0, &h) && !h.game[0], what);
     }
+    /* the variants whose moves cannot be sent: Kalah's extra turn, Ultimate's "5.1", six in a row's two stones a turn
+     * and renju after it; Ring and Fork's 4, past its last */
+    CHECK(!head_of("mancala", 1, &h) && !head_of("tictactoe", 1, &h) && !head_of("gomoku", 2, &h) &&
+          !head_of("gomoku", 3, &h) && !head_of("havannah", 4, &h));
     /* an id on the table with a byte after it inside the line, a NUL or a byte outside ASCII */
     const char nul[] = "v 1\ngame hex\0\nvariant 0\nseats 2\nlocal 1\nseed 7\n";
     CHECK(head_refused(nul, sizeof nul - 1));
