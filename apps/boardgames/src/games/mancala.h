@@ -60,6 +60,9 @@ int  mc_undo(mc_game *g);                       /* 0: nothing to undo */
 int  mc_turn(const mc_game *g);
 int  mc_status(const mc_game *g);               /* MC_* */
 int  mc_score(const mc_game *g, int player);    /* the seeds in the player's store */
+/* move i written as the bot writes it, the pit sown, 1 to 12 ("3", "12"): its length; 0 (and "" when cap > 0): no
+ * move i, or cap < 3 */
+int  mc_move_text(const mc_game *g, int i, char *out, int cap);
 
 /* the bot (mancala_bot.c, bots.h) */
 const mc_game *mancala_live(void);              /* the game on the screen, read-only: the bot copies it at entry */

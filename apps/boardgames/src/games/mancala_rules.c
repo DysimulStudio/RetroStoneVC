@@ -132,3 +132,15 @@ int mc_undo(mc_game *g)
     g->n--;
     return 1;
 }
+
+int mc_move_text(const mc_game *g, int i, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (!g || cap < 3 || i < 0 || i >= g->n || i >= MC_MAX || g->move[i] >= MC_PITS) return 0;
+    int p = g->move[i] + 1, k = 0;              /* "%d" of the pit + 1, as mancala_bot.c writes it */
+    if (p >= 10) out[k++] = '1';
+    out[k++] = (char)('0' + p % 10);
+    out[k] = 0;
+    return k;
+}

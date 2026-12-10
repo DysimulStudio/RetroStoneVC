@@ -151,6 +151,13 @@ static int script(const char *s)
     return 1;
 }
 
+/* the moves since the start in that notation, as the bot writes them (mc_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.n) mc_move_text(&G, i, move, cap);
+    return G.n;
+}
+
 /* the bot's side (mancala_bot.c): the game to copy, and its move played as a tap plays it */
 const mc_game *mancala_live(void) { return &G; }
 
@@ -651,6 +658,6 @@ static const game mancala_game = {
     .id = "mancala", .order = 90, .variants = 2,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy, .fill = 1,
+    .bar = bar, .script = script, .busy = busy, .fill = 1, .history = history,
 };
 REGISTER_GAME(mancala_game)
