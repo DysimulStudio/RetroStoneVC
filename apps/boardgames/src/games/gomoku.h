@@ -53,6 +53,9 @@ int gk_last(const gkgame *g);                   /* the last point played, or -1 
 int gk_line(const gkgame *g, uint8_t line[GK_MAXPTS]);
 int gk_point(int n, const char *s, int *len);   /* "h8" on an n x n board: the point, else -1; len: its length */
 int gk_script(gkgame *g, const char *s);        /* plays "h8 i9 ..."; 0: a bad or illegal move */
+/* stone i written as the bot writes it, the point ("h8", "a15"): its length; 0 (and "" when cap > 0): no stone i, or
+ * cap < 4 */
+int gk_move_text(const gkgame *g, int i, char *out, int cap);
 
 /* the bot (gomoku_bot.c, bots.h), and what the screen (gomoku.c) gives it; a headless test defines those two */
 const gkgame *gomoku_live(void);                /* the game on the screen, read-only: the bot copies it at entry */

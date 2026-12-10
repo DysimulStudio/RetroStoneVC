@@ -123,6 +123,245 @@ static void renju(void)
     printf("gomoku: 30 random renju games, %d won, %d bad\n", won, bad);
 }
 
+/* ---- the notation's round trip: a stone read from its text by the shell is taken only when reading it plays one
+ * stone and history() (gomoku.c: gk_move_text of that stone) writes the same text back. The shell's two readers,
+ * script() (a game's moves at its start: gk_script) and gomoku_show() (the bot's play: in play), history() and the
+ * bot's writer (gomoku_bot.c), copied from gomoku.c and gomoku_bot.c (SDL there; the stone's animation and renju's
+ * marks left out: freestyle and standard, the variants a match may be). */
+static int read_show(gkgame *g, const char *move)
+{
+    int len, pt = gk_point(g->n, move, &len);
+    if (pt < 0 || move[len] || gk_status(g) != GK_PLAY || g->pt[pt] != GK_EMPTY) return 0;
+    gk_play(g, pt);
+    return 1;
+}
+
+static int history_of(const gkgame *g, int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < g->nmoves) gk_move_text(g, i, move, cap);
+    return g->nmoves;
+}
+
+static void bot_text(const gkgame *g, int p, char *move, int cap)
+{
+    snprintf(move, (size_t)cap, "%c%d", 'a' + p % g->n, p / g->n + 1);
+}
+
+static int same(const gkgame *a, const gkgame *b)
+{
+    return a->variant == b->variant && a->n == b->n && a->nmoves == b->nmoves && !memcmp(a->pt, b->pt, sizeof a->pt) &&
+           !memcmp(a->move, b->move, sizeof(int) * (size_t)a->nmoves);
+}
+
+/* s read on g (show: by gomoku_show, else by script) and judged as the shell does: 1 taken; *played: the stones it
+ * played, taken or not (the caller takes them back) */
+static int trip(gkgame *g, int show, const char *s, int *played)
+{
+    int before = g->nmoves, took = show ? read_show(g, s) : gk_script(g, s);
+    char t[64] = "";
+    *played = g->nmoves - before;
+    if (took && *played == 1) history_of(g, before, t, sizeof t);
+    return took && *played == 1 && history_of(g, -1, NULL, 0) == before + 1 && !strcmp(t, s);
+}
+
+/* the stone on point p by its text, the bot's, read by both readers to exactly that stone, then taken back */
+static int trips_to(gkgame *g, int p)
+{
+    char t[4], bt[32];
+    gkgame was = *g, want = *g;
+    if (!gk_play(&want, p)) return 0;
+    int len = gk_move_text(&want, g->nmoves, t, sizeof t);   /* (exactly the room it asks for) */
+    bot_text(g, p, bt, sizeof bt);
+    if (len < 2 || len > 3 || len != (int)strlen(t) || strcmp(t, bt)) return 0;
+    for (int show = 0; show < 2; show++) {
+        int played, took = trip(g, show, t, &played), good = took && same(g, &want);
+        while (played-- > 0) gk_undo(g);
+        if (!good || !same(g, &was)) return 0;
+    }
+    return 1;
+}
+
+/* a form the readers take, wholly or in part, or refuse, read by both on g: 1 when the round trip refuses it, script()
+ * played at least `least` stones of it, and g is as it was once they are taken back */
+static int not_taken(gkgame *g, const char *s, int least)
+{
+    int all = 1;
+    gkgame kept = *g;
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(g, show, s, &played) && (show || played >= least);
+        while (played-- > 0) gk_undo(g);
+        all &= same(g, &kept);
+    }
+    if (!all) printf("gomoku: \"%s\" taken where it should not be\n", s);
+    return all;
+}
+
+/* at g, every point's text read back by both readers: to its stone when it may be played, else refused. 0: one was
+ * not */
+static int every_point(gkgame *g, int *marks)
+{
+    int open = gk_status(g) == GK_PLAY;
+    for (int p = 0; p < g->n * g->n; p++) {
+        char s[32];
+        int can = open && g->pt[p] == GK_EMPTY;
+        bot_text(g, p, s, sizeof s);
+        if (can ? !trips_to(g, p) : !not_taken(g, s, 0)) {
+            printf("gomoku round trip: variant %d stone %d point %d\n", g->variant, g->nmoves, p);
+            fflush(stdout);
+            return 0;
+        }
+        *marks += can;
+    }
+    return 1;
+}
+
+/* the whole game sent: every stone's text played again from the same start, the two readers in turn */
+static int sent_whole(const gkgame *g)
+{
+    static gkgame again;
+    gk_new(&again, g->variant);
+    int n = history_of(g, -1, NULL, 0), ok = n == g->nmoves;
+    for (int i = 0; i < n && ok; i++) {
+        char t[64] = "";
+        int played;
+        history_of(g, i, t, sizeof t);
+        ok = trip(&again, i % 2, t, &played);
+    }
+    return ok && same(&again, g) && gk_status(&again) == gk_status(g);
+}
+
+/* a game of the variant from the start on G: the fixed stones (m of them), else to its end each stone the point
+ * (seed) mod the empty ones; at every position every point by both readers, at the end the whole game sent */
+static int round_trip(int variant, const int *fixed, int m, unsigned seed, int *positions, int *marks)
+{
+    int ok = 1;
+    gk_new(&G, variant);
+    while (ok && (fixed ? G.nmoves < m : gk_status(&G) == GK_PLAY)) {
+        ok = every_point(&G, marks);
+        (*positions)++;
+        int p = fixed ? fixed[G.nmoves] : -1;
+        if (!fixed) {
+            int empty[GK_PTS], k = 0;
+            for (int q = 0; q < GK_PTS; q++)
+                if (G.pt[q] == GK_EMPTY) empty[k++] = q;
+            seed = seed * 1103515245u + 12345u;
+            p = k ? empty[(seed >> 8) % (unsigned)k] : -1;
+        }
+        ok = ok && gk_play(&G, p);
+    }
+    ok = ok && every_point(&G, marks) && sent_whole(&G);
+    (*positions)++;
+    return ok;
+}
+
+static int text_is(const gkgame *g, int i, const char *want)
+{
+    char t[4] = "x";
+    return gk_move_text(g, i, t, sizeof t) == (int)strlen(want) && !strcmp(t, want);
+}
+
+static void notation(void)
+{
+    static gkgame g, end;
+    char t[8] = "x";
+    int played;
+
+    /* the writer: the point, a letter and the row from the bottom; nothing for a stone that is not there, or with less
+     * room than "o15" needs */
+    gk_new(&g, GK_FREESTYLE);
+    CHECK(gk_script(&g, "a1 o15 h8 a10 o1 i9 b15") && text_is(&g, 0, "a1") && text_is(&g, 1, "o15") &&
+          text_is(&g, 2, "h8") && text_is(&g, 3, "a10") && text_is(&g, 4, "o1") && text_is(&g, 5, "i9") &&
+          text_is(&g, 6, "b15"));
+    t[0] = 'x';
+    CHECK(gk_move_text(&g, 1, t, 3) == 0 && !t[0] && gk_move_text(&g, 1, t, 4) == 3 && !strcmp(t, "o15"));
+    t[0] = 'x';
+    CHECK(gk_move_text(&g, 7, t, 4) == 0 && !t[0] && gk_move_text(&g, -1, t, 4) == 0 && !t[0]);
+    CHECK(gk_move_text(&g, 0, NULL, 4) == 0 && gk_move_text(&g, 0, t, 0) == 0);
+    t[0] = 'x';
+    CHECK(gk_move_text(NULL, 0, t, 4) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(history_of(&g, -1, NULL, 0) == 7 && history_of(&g, 7, t, sizeof t) == 7 && t[0] == 'x');
+    /* six in a row's board (never sent, written all the same) */
+    gk_new(&g, GK_SIX);
+    CHECK(gk_script(&g, "s19 a1 j10") && text_is(&g, 0, "s19") && text_is(&g, 1, "a1") && text_is(&g, 2, "j10"));
+    /* a count, a point or a side forged past the arrays or the board: nothing read past them */
+    g.nmoves = GK_MAXPTS + 3;
+    t[0] = 'x';
+    CHECK(gk_move_text(&g, GK_MAXPTS, t, 4) == 0 && !t[0] && text_is(&g, 0, "s19"));
+    g.nmoves = 3;
+    g.move[1] = GK_MAXPTS;
+    t[0] = 'x';
+    CHECK(gk_move_text(&g, 1, t, 4) == 0 && !t[0]);
+    g.move[1] = -1;
+    t[0] = 'x';
+    CHECK(gk_move_text(&g, 1, t, 4) == 0 && !t[0]);
+    g.n = GK_MAX + 1;
+    t[0] = 'x';
+    CHECK(gk_move_text(&g, 0, t, 4) == 0 && !t[0]);
+    g.n = 0;
+    t[0] = 'x';
+    CHECK(gk_move_text(&g, 0, t, 4) == 0 && !t[0]);
+
+    /* played games, freestyle and standard: every point of every position by both readers; each whole game sent.
+     * Fixed ones: a full board's draw; six in a row, freestyle's win, and standard's overline that only fails to win
+     * and the five after it; won at the edges. Then games of points drawn from a seed, to their end. */
+    int ebony[GK_PTS], ivory[GK_PTS], ne = 0, ni = 0, draw[GK_PTS];
+    for (int p = 0; p < GK_PTS; p++) {
+        if ((p % GK_N + 2 * (p / GK_N)) % 4 < 2) ebony[ne++] = p;
+        else ivory[ni++] = p;
+    }
+    for (int k = 0; k < GK_PTS; k++) draw[k] = k & 1 ? ivory[k / 2] : ebony[k / 2];
+    static const char *const FIXED[2][4] = {
+        {"c8 a1 d8 c1 e8 e1 f8 g1 h8 i1 g8", "k15 a1 l15 a2 m15 a3 n15 a4 o15", "a15 o1 b14 n2 c13 m3 d12 l4 e11",
+         "h8 a1 h9 b2 h10 c3 g9 d4 j10 e5"},
+        {"c8 a1 d8 c1 e8 e1 f8 g1 h8 i1 g8 a15 g7 b15 g6 c15 g5 d15 g4", "k15 a1 l15 a2 m15 a3 n15 a4 o15",
+         "a15 o1 b14 n2 c13 m3 d12 l4 e11", "h8 a1 h9 b2 h10 c3 g9 d4 j10 e5"},
+    };
+    for (int v = GK_FREESTYLE; v <= GK_STANDARD; v++) {
+        int positions = 0, marks = 0, won = 0, draws = 0, ok = 1, games = 0;
+        ok &= round_trip(v, draw, GK_PTS, 0, &positions, &marks) && gk_status(&G) == GK_DRAW;
+        draws += gk_status(&G) == GK_DRAW;
+        games++;
+        for (int k = 0; k < 4 && ok; k++, games++) {
+            gk_new(&end, v);
+            ok = gk_script(&end, FIXED[v][k]) &&
+                 round_trip(v, end.move, end.nmoves, 0, &positions, &marks) && same(&G, &end);
+            won += gk_status(&G) == GK_WIN0 || gk_status(&G) == GK_WIN1;
+        }
+        for (unsigned k = 0; k < 4 && ok; k++, games++) {
+            ok = round_trip(v, NULL, 0, 7u + 31u * k + 1000u * (unsigned)v, &positions, &marks);
+            won += gk_status(&G) == GK_WIN0 || gk_status(&G) == GK_WIN1;
+            draws += gk_status(&G) == GK_DRAW;
+        }
+        printf("gomoku round trip, %s: %d games sent whole (%d won, %d drawn), %d positions, %d stones read back\n",
+               v == GK_FREESTYLE ? "freestyle" : "standard", games, won, draws, positions, marks);
+        CHECK(ok && games == 9 && won >= 4 && draws >= 1 && positions > 225 + 9);
+    }
+
+    /* refused: forms the readers take, wholly or in part, written otherwise; what is not a point to play */
+    gk_new(&g, GK_FREESTYLE);
+    CHECK(not_taken(&g, " h8", 1) && not_taken(&g, "h8 ", 1) && not_taken(&g, "h8 i9", 2) &&
+          not_taken(&g, "h8  i9", 2));
+    CHECK(not_taken(&g, "h0", 0) && not_taken(&g, "h08", 0) && not_taken(&g, "p1", 0) && not_taken(&g, "h16", 0) &&
+          not_taken(&g, "a99", 0) && not_taken(&g, "a100", 0) && not_taken(&g, "h8i9", 0) && not_taken(&g, "h8-", 0) &&
+          not_taken(&g, "H8", 0) && not_taken(&g, "", 0) && not_taken(&g, "h", 0) && not_taken(&g, "8h", 0) &&
+          not_taken(&g, "-h8", 0) && not_taken(&g, "h8.", 0) && not_taken(&g, "h-8", 0));
+    CHECK(trip(&g, 0, "h8", &played) && not_taken(&g, "h8", 0) && trip(&g, 1, "i9", &played) &&
+          not_taken(&g, "i9", 0) && g.nmoves == 2);
+    /* the game over: nothing more played, in either variant */
+    for (int v = GK_FREESTYLE; v <= GK_STANDARD; v++) {
+        gk_new(&g, v);
+        int none = gk_script(&g, "d8 d1 e8 e1 f8 f1 g8 g1 h8") && gk_status(&g) == GK_WIN0;
+        for (int p = 0; p < GK_PTS && none; p++) {
+            char s[32];
+            bot_text(&g, p, s, sizeof s);
+            none = not_taken(&g, s, 0);
+        }
+        CHECK(none);
+    }
+}
+
 int main(void)
 {
     /* notation: a..o (the i too), numbers from the bottom */
@@ -263,6 +502,7 @@ int main(void)
     CHECK(!gk_script(&G, "t5") && gk_script(&G, "s19 a1"));
 
     renju();
+    notation();
 
     printf("gomoku: %d checks, %d failed\n", checks, fails);
     return fails != 0;

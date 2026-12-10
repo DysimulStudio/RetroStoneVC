@@ -208,3 +208,18 @@ int gk_script(gkgame *g, const char *s)
     }
     return 1;
 }
+
+int gk_move_text(const gkgame *g, int i, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (!g || cap < 4 || i < 0 || i >= g->nmoves || i >= GK_MAXPTS || g->n < 1 || g->n > GK_MAX) return 0;
+    int p = g->move[i], k = 0;
+    if (p < 0 || p >= g->n * g->n) return 0;
+    int y = p / g->n + 1;                       /* "%c%d" of the point, as gomoku_bot.c */
+    out[k++] = (char)('a' + p % g->n);
+    if (y >= 10) out[k++] = (char)('0' + y / 10);
+    out[k++] = (char)('0' + y % 10);
+    out[k] = 0;
+    return k;
+}

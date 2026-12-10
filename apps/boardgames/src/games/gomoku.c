@@ -109,6 +109,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the stones since the start in that notation, as the bot writes them (gk_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.nmoves) gk_move_text(&G, i, move, cap);
+    return G.nmoves;
+}
+
 static int busy(void) { return anim.on; }     /* the end waits for the last stone to be down */
 
 /* ---- the board on the screen ------------------------------------------------------------------------------------- */
@@ -311,6 +318,6 @@ static const game gomoku_game = {
     .id = "gomoku", .order = 70, .variants = GK_VARIANTS,
     .thumb = thumb, .token = grid_token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy, .fill = 1,
+    .bar = bar, .script = script, .busy = busy, .fill = 1, .history = history,
 };
 REGISTER_GAME(gomoku_game)
