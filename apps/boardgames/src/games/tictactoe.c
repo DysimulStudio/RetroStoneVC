@@ -71,6 +71,13 @@ static int script(const char *s)
     return ok;
 }
 
+/* the moves since the start in that notation, as the bot writes them (tt_move_text): game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.n) tt_move_text(&G, i, move, cap);
+    return G.n;
+}
+
 /* ---- the pictures ------------------------------------------------------------------------------------------------ */
 /* a rectangle (pixels, smooth edges) painted over a picture w x h */
 static void paint_rect(uint8_t *o, int w, int h, float x0, float y0, float x1, float y1, const float c[3], float a)
@@ -514,6 +521,6 @@ static const game tictactoe_game = {
     .id = "tictactoe", .order = 110, .variants = 2,
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .bar = bar, .script = script, .busy = busy,
+    .bar = bar, .script = script, .busy = busy, .history = history,
 };
 REGISTER_GAME(tictactoe_game)

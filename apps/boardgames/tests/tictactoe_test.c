@@ -180,6 +180,231 @@ static int bounded_refused(void)
     return ok;
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (tictactoe.c: tt_move_text of that move) writes the same text back. The shell's two readers, script()
+ * (a game's moves at its start: tt_script) and tictactoe_show() (the bot's play: in play), history() and the bot's
+ * writer (tictactoe_bot.c), copied from tictactoe.c and tictactoe_bot.c (SDL there; the mark's animation left out). */
+static int read_show(tt_game *gm, const char *move)
+{
+    tt_game t = *gm;
+    if (tt_status(gm) != TT_PLAY || !tt_script(&t, move) || t.n != gm->n + 1) return 0;
+    tt_play(gm, t.move[gm->n]);
+    return 1;
+}
+
+static int history_of(const tt_game *gm, int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < gm->n) tt_move_text(gm, i, move, cap);
+    return gm->n;
+}
+
+static void bot_text(const tt_game *gm, int c, char *move, int cap)
+{
+    if (gm->ultimate) snprintf(move, (size_t)cap, "%d.%d", c / 9 + 1, c % 9 + 1);
+    else snprintf(move, (size_t)cap, "%d", c + 1);
+}
+
+/* s read on gm (show: by tictactoe_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the caller takes them back) */
+static int trip(tt_game *gm, int show, const char *s, int *played)
+{
+    int before = gm->n, took = show ? read_show(gm, s) : tt_script(gm, s);
+    char t[64] = "";
+    *played = gm->n - before;
+    if (took && *played == 1) history_of(gm, before, t, sizeof t);
+    return took && *played == 1 && history_of(gm, -1, NULL, 0) == before + 1 && !strcmp(t, s);
+}
+
+/* the mark on cell c by its text, the bot's, read by both readers to exactly that move, then taken back */
+static int trips_to(tt_game *gm, int c)
+{
+    char t[4], bt[32];
+    tt_game was = *gm, want = *gm;
+    if (!tt_play(&want, c)) return 0;
+    int len = tt_move_text(&want, gm->n, t, sizeof t);   /* (exactly the room it asks for) */
+    bot_text(gm, c, bt, sizeof bt);
+    if (len != (gm->ultimate ? 3 : 1) || len != (int)strlen(t) || strcmp(t, bt)) return 0;
+    for (int show = 0; show < 2; show++) {
+        int played, took = trip(gm, show, t, &played), good = took && same_game(gm, &want);
+        while (played-- > 0) tt_undo(gm);
+        if (!good || !same_game(gm, &was)) return 0;
+    }
+    return 1;
+}
+
+/* a form the readers take, wholly or in part, or refuse, read by both on gm: 1 when the round trip refuses it,
+ * script() played at least `least` moves of it, and gm is as it was once they are taken back */
+static int not_taken(tt_game *gm, const char *s, int least)
+{
+    int all = 1;
+    tt_game kept = *gm;
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(gm, show, s, &played) && (show || played >= least);
+        while (played-- > 0) tt_undo(gm);
+        all &= same_game(gm, &kept);
+    }
+    if (!all) printf("tictactoe: \"%s\" taken where it should not be\n", s);
+    return all;
+}
+
+/* at gm, every cell's text read back by both readers: to its mark when it may be made, else refused. 0: one was not */
+static int every_cell(tt_game *gm, int *marks)
+{
+    for (int c = 0; c < tt_cells(gm); c++) {
+        char s[32];
+        bot_text(gm, c, s, sizeof s);
+        if (!tt_legal(gm, c) ? !not_taken(gm, s, 0) : !trips_to(gm, c)) {
+            printf("tictactoe round trip: %s move %d cell %d\n", gm->ultimate ? "Ultimate" : "classic", gm->n, c);
+            fflush(stdout);
+            return 0;
+        }
+        *marks += tt_legal(gm, c);
+    }
+    return 1;
+}
+
+/* the whole game sent: every move's text played again from the same start, the two readers in turn */
+static int sent_whole(const tt_game *gm)
+{
+    tt_game again;
+    tt_new(&again, gm->ultimate);
+    int n = history_of(gm, -1, NULL, 0), ok = n == gm->n;
+    for (int i = 0; i < n && ok; i++) {
+        char t[64] = "";
+        int played;
+        history_of(gm, i, t, sizeof t);
+        ok = trip(&again, i % 2, t, &played);
+    }
+    return ok && same_game(&again, gm) && tt_status(&again) == tt_status(gm);
+}
+
+/* classic: every game there is, from gm on; at every position every cell, at every end the whole game */
+static int walk(tt_game *gm, int *positions, int *games, int *marks)
+{
+    int ok = every_cell(gm, marks);
+    (*positions)++;
+    if (tt_status(gm) != TT_PLAY) {
+        (*games)++;
+        return ok && sent_whole(gm);
+    }
+    for (int c = 0; c < 9 && ok; c++)
+        if (tt_play(gm, c)) {
+            ok = walk(gm, positions, games, marks);
+            tt_undo(gm);
+        }
+    return ok;
+}
+
+static int text_is(const tt_game *gm, int i, const char *want)
+{
+    char t[4] = "x";
+    return tt_move_text(gm, i, t, sizeof t) == (int)strlen(want) && !strcmp(t, want);
+}
+
+static void notation(void)
+{
+    tt_game g;
+    char t[8] = "x", big[64];
+    int played;
+
+    /* the writer: the square 1 to 9, Ultimate board.square; nothing for a move that is not there, or with less room
+     * than "5.1" needs */
+    CHECK(play(&g, 0, "5 1 9") && text_is(&g, 0, "5") && text_is(&g, 1, "1") && text_is(&g, 2, "9"));
+    t[0] = 'x';
+    CHECK(tt_move_text(&g, 0, t, 3) == 0 && !t[0] && tt_move_text(&g, 0, t, 4) == 1 && !strcmp(t, "5"));
+    t[0] = 'x';
+    CHECK(tt_move_text(&g, 3, t, 4) == 0 && !t[0] && tt_move_text(&g, -1, t, 4) == 0 && !t[0]);
+    CHECK(tt_move_text(&g, 0, NULL, 4) == 0 && tt_move_text(&g, 0, t, 0) == 0);
+    t[0] = 'x';
+    CHECK(tt_move_text(NULL, 0, t, 4) == 0 && !t[0]);
+    t[0] = 'x';
+    CHECK(history_of(&g, -1, NULL, 0) == 3 && history_of(&g, 3, t, sizeof t) == 3 && t[0] == 'x');
+    CHECK(play(&g, 1, "5.1 1.5 5.9") && text_is(&g, 0, "5.1") && text_is(&g, 1, "1.5") && text_is(&g, 2, "5.9"));
+    t[0] = 'x';
+    CHECK(tt_move_text(&g, 0, t, 3) == 0 && !t[0] && tt_move_text(&g, 2, t, 4) == 3 && !strcmp(t, "5.9"));
+    /* a count or a cell forged past the arrays or the board: nothing read past them */
+    g.n = TT_CELLS + 3;
+    t[0] = 'x';
+    CHECK(tt_move_text(&g, TT_CELLS, t, 4) == 0 && !t[0] && tt_move_text(&g, TT_CELLS - 1, t, 4) == 3);
+    CHECK(play(&g, 0, "5 1"));
+    g.move[1] = 9;
+    t[0] = 'x';
+    CHECK(tt_move_text(&g, 1, t, 4) == 0 && !t[0] && text_is(&g, 0, "5"));
+
+    /* classic: every game there is, every cell of every position, by both readers; each whole game sent */
+    int positions = 0, games = 0, marks = 0;
+    tt_new(&g, 0);
+    CHECK(walk(&g, &positions, &games, &marks) && g.n == 0);
+    printf("tictactoe round trip, classic: %d positions, %d games sent whole, %d marks read back\n", positions, games,
+           marks);
+    CHECK(positions == 549946 && games == 255168 && marks == positions - 1);
+
+    /* Ultimate (never sent, written all the same): fixed games, every cell of every position */
+    const char *fixed[3] = {FULL, WIN, DRAW};  /* the games above; then move (7 n + 3 + 13 k) mod legal */
+    int upos = 0, umarks = 0, ugames = 0, uok = 1;
+    for (int k = 0; k < 23 && uok; k++, ugames++) {
+        tt_game end;
+        tt_new(&end, 1);
+        if (k < 3) uok = tt_script(&end, fixed[k]);
+        tt_new(&g, 1);
+        while (uok && (k < 3 ? g.n < end.n : tt_status(&g) == TT_PLAY)) {
+            int legal = 0;
+            uok = every_cell(&g, &umarks);
+            upos++;
+            if (k < 3) {
+                uok &= tt_play(&g, end.move[g.n]);
+                continue;
+            }
+            for (int c = 0; c < TT_CELLS; c++) legal += tt_legal(&g, c);
+            if (!legal) break;                  /* (cannot be: the game goes on only with an open square) */
+            int pick = (int)((7u * (unsigned)g.n + 3u + 13u * (unsigned)k) % (unsigned)legal);
+            for (int c = 0; c < TT_CELLS; c++)
+                if (tt_legal(&g, c) && pick-- == 0) {
+                    tt_play(&g, c);
+                    break;
+                }
+        }
+        uok = uok && every_cell(&g, &umarks) && sent_whole(&g) && (k >= 3 || same_game(&g, &end));
+        upos++;
+    }
+    printf("tictactoe round trip, Ultimate: %d games, %d positions, %d marks read back\n", ugames, upos, umarks);
+    CHECK(uok && ugames == 23 && upos > 23 * 20);
+
+    /* refused: forms the readers take, wholly or in part, written otherwise; what is not a square to mark */
+    tt_new(&g, 0);
+    CHECK(not_taken(&g, "05", 1) && not_taken(&g, "5a", 1) && not_taken(&g, "5-", 1) && not_taken(&g, "5:", 1) &&
+          not_taken(&g, "5-1", 1) && not_taken(&g, "5 1", 2) && not_taken(&g, " 5", 1) && not_taken(&g, "+5", 1) &&
+          not_taken(&g, "5 ", 1) && not_taken(&g, "0005", 1) && not_taken(&g, "5.1", 1));
+    CHECK(not_taken(&g, "0", 0) && not_taken(&g, "10", 0) && not_taken(&g, "-5", 0) && not_taken(&g, "", 0) &&
+          not_taken(&g, "-", 0) && not_taken(&g, "a", 0) && not_taken(&g, "00", 0) && not_taken(&g, "4294967301", 0) &&
+          not_taken(&g, "-2147483648", 0) && not_taken(&g, "2147483648", 0) &&
+          not_taken(&g, "18446744073709551621", 0));
+    big[0] = '9';
+    for (int i = 1; i < 62; i++) big[i] = (char)('0' + i % 10);
+    big[62] = 0;
+    CHECK(not_taken(&g, big, 0));
+    big[0] = '-';
+    CHECK(not_taken(&g, big, 0));
+    CHECK(trip(&g, 0, "5", &played) && not_taken(&g, "5", 0) && trip(&g, 1, "1", &played) && not_taken(&g, "1", 0) &&
+          g.n == 2);
+    /* the game over: nothing more marked */
+    CHECK(play(&g, 0, "1 5 2 6 3") && tt_status(&g) == TT_WIN0);
+    int none = 1;
+    for (int c = 0; c < 9; c++) {
+        char s[32];
+        bot_text(&g, c, s, sizeof s);
+        none &= not_taken(&g, s, 0);
+    }
+    CHECK(none);
+    /* Ultimate: the same, board.square */
+    tt_new(&g, 1);
+    CHECK(not_taken(&g, "05.1", 1) && not_taken(&g, "5.01", 1) && not_taken(&g, "5.1x", 1) &&
+          not_taken(&g, "5.1 1.5", 2) && not_taken(&g, "5", 0) && not_taken(&g, "5.", 0) && not_taken(&g, "5.0", 0) &&
+          not_taken(&g, "5.10", 0) && not_taken(&g, "51", 0) && not_taken(&g, ".1", 0));
+    CHECK(trip(&g, 1, "5.1", &played) && not_taken(&g, "2.5", 0) && trip(&g, 0, "1.5", &played) && g.n == 2);
+}
+
 int main(void)
 {
     tt_game g;
@@ -284,6 +509,8 @@ int main(void)
     CHECK(g.n == 0 && !tt_undo(&g) && tt_target(&g) == -1 && tt_turn(&g) == 0);
     CHECK(!memcmp(g.cell, fresh.cell, sizeof g.cell) && !memcmp(g.board, fresh.board, sizeof g.board));
     CHECK(play(&g, 0, "1 5 9 2 8 7 3 6 4") && tt_undo(&g) && tt_status(&g) == TT_PLAY && tt_play(&g, 3));
+
+    notation();
 
     printf("tictactoe: %d checks, %d failed\n", checks, failed);
     return failed != 0;

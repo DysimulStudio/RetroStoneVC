@@ -43,6 +43,9 @@ int  tt_status(const tt_game *g);      /* TT_* */
 int  tt_target(const tt_game *g);      /* Ultimate: the small board the player to move is sent to; -1: any open one */
 int  tt_claimed(const tt_game *g, int player);   /* Ultimate: the small boards a player has claimed */
 int  tt_script(tt_game *g, const char *s);       /* plays "5 1 9" or "5.5 5.1"; 0: a bad move (those before stay) */
+/* move i written as the bot writes it, the square 1 to 9 ("5"; Ultimate board.square, "5.1"): its length; 0 (and ""
+ * when cap > 0): no move i, or cap < 4 */
+int  tt_move_text(const tt_game *g, int i, char *out, int cap);
 
 /* the bot (tictactoe_bot.c, bots.h), and what the screen (tictactoe.c) gives it; a headless test defines those two */
 const tt_game *tictactoe_live(void);   /* the game on the screen, read-only: the bot copies it at entry */

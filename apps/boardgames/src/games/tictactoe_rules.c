@@ -128,3 +128,18 @@ int tt_script(tt_game *g, const char *s)
     }
     return 1;
 }
+
+int tt_move_text(const tt_game *g, int i, char *out, int cap)
+{
+    if (!out || cap < 1) return 0;
+    out[0] = 0;
+    if (!g || cap < 4 || i < 0 || i >= g->n || i >= TT_CELLS || g->move[i] >= tt_cells(g)) return 0;
+    int c = g->move[i], k = 0;                  /* "%d" (Ultimate "%d.%d") of the cell + 1, as tictactoe_bot.c */
+    if (g->ultimate) {
+        out[k++] = (char)('1' + c / 9);
+        out[k++] = '.';
+    }
+    out[k++] = (char)('1' + c % 9);
+    out[k] = 0;
+    return k;
+}
