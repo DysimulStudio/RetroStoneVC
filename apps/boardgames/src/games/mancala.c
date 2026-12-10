@@ -145,7 +145,7 @@ static int script(const char *s)
     for (char *end; *s; s = end) {
         long p = strtol(s, &end, 10);
         if (end == s) break;
-        if (!mc_legal(&G, (int)p - 1)) return 0;
+        if (p < 1 || p > MC_PITS || !mc_legal(&G, (int)p - 1)) return 0;
         play((int)p - 1, 0);
     }
     return 1;
@@ -158,7 +158,7 @@ int mancala_show(const char *move)
 {
     char *end;
     long p = strtol(move, &end, 10);
-    if (end == move || *end || !mc_legal(&G, (int)p - 1)) return 0;
+    if (end == move || *end || p < 1 || p > MC_PITS || !mc_legal(&G, (int)p - 1)) return 0;
     play((int)p - 1, 1);
     return 1;
 }
