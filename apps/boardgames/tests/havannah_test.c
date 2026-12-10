@@ -36,6 +36,204 @@ static void flower(int p, int q, int r)
     for (int i = 0; i < 6; i++) put(p, q + HV_DX[i], r + HV_DY[i]);
 }
 
+/* ---- the notation's round trip: a move read from its text by the shell is taken only when reading it plays one move
+ * and history() (havannah.c: hv_name of that move) writes the same text back. The shell's two readers: script() (a
+ * game's moves at its start: hv_script) and havannah_show() (the bot's play: in play), and history(), copied from
+ * havannah.c (SDL there; the stone's animation left out). The bot writes with hv_name too (havannah_bot.c). */
+static int read_show(hvgame *g, const char *move)
+{
+    int len, m = hv_cell(g->n, move, &len);
+    if (g->winner >= 0 || m == HV_NONE || move[len]) return 0;
+    if (m == HV_SWAP ? !hv_can_swap(g) : !hv_legal(g, m)) return 0;
+    return m == HV_SWAP ? hv_swap(g) : hv_play(g, m);
+}
+
+static int history_of(const hvgame *g, int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < g->nmoves) hv_name(g->move[i], move, cap);
+    return g->nmoves;
+}
+
+static int side_of(int variant) { return variant % 2 ? 8 : 6; }   /* havannah.c's start(): the swap from 2 on */
+
+/* s read on g (show: by havannah_show, else by script) and judged as the shell does: 1 taken; *played: the moves it
+ * played, taken or not (the caller takes them back) */
+static int trip(hvgame *g, int show, const char *s, int *played)
+{
+    char in[24] = {0}, t[64] = "";              /* hv_cell reads a cell's second character before the first is
+                                                 * judged: a zeroed block, as the shell's MOVE is never empty */
+    size_t n = strlen(s);
+    *played = 0;
+    if (n >= 16) return 0;
+    memcpy(in, s, n);
+    int before = g->nmoves, took = show ? read_show(g, in) : hv_script(g, in);
+    *played = g->nmoves - before;
+    if (took && *played == 1) history_of(g, before, t, sizeof t);
+    return took && *played == 1 && history_of(g, -1, NULL, 0) == before + 1 && !strcmp(t, s);
+}
+
+static int same(const hvgame *a, const hvgame *b)
+{
+    return a->n == b->n && a->swap == b->swap && a->nmoves == b->nmoves && a->winner == b->winner &&
+           a->how == b->how && !memcmp(a->cell, b->cell, sizeof a->cell) &&
+           !memcmp(a->move, b->move, sizeof a->move[0] * (size_t)a->nmoves);
+}
+
+/* g's move m (a cell or HV_SWAP) by its text, read by both readers: exactly that move, taken, and taken back after */
+static int trips_to(hvgame *g, int m)
+{
+    char t[8];
+    hvgame was = *g, want = *g;
+    if (!(m == HV_SWAP ? hv_swap(&want) : hv_play(&want, m))) return 0;
+    int len = hv_name(m, t, sizeof t);
+    if (len < 2 || len > 4 || (m == HV_SWAP) != (len == 4)) return 0;
+    for (int show = 0; show < 2; show++) {
+        int played, took = trip(g, show, t, &played), good = took && same(g, &want);
+        while (played-- > 0) hv_undo(g);
+        if (!good || !same(g, &was)) return 0;
+    }
+    return 1;
+}
+
+/* a form the readers take, wholly or in part, or refuse, read by both on g: 1 when the round trip refuses it, script()
+ * played at least `least` moves of it, and g is as it was once they are taken back */
+static int not_taken(hvgame *g, const char *s, int least)
+{
+    int all = 1;
+    hvgame kept = *g;
+    for (int show = 0; show < 2; show++) {
+        int played;
+        all &= !trip(g, show, s, &played) && (show || played >= least);
+        while (played-- > 0) hv_undo(g);
+        all &= same(g, &kept);
+    }
+    if (!all) printf("havannah: \"%s\" taken where it should not be\n", s);
+    return all;
+}
+
+/* at g, every cell's text and the swap's read back by both readers: to that move when it may be played, else refused.
+ * 0: one was not; *marks: the moves read back */
+static int every_move(hvgame *g, int *marks)
+{
+    for (int c = 0; c < HV_SQ; c++) {
+        char s[8];
+        if (!hv_valid(g->n, c)) continue;
+        hv_name(c, s, sizeof s);
+        if (hv_legal(g, c) ? !trips_to(g, c) : !not_taken(g, s, 0)) {
+            printf("havannah round trip: board %d move %d cell %s\n", g->n, g->nmoves, s);
+            fflush(stdout);
+            return 0;
+        }
+        *marks += hv_legal(g, c);
+    }
+    if (hv_can_swap(g) ? !trips_to(g, HV_SWAP) : !not_taken(g, "swap", 0)) {
+        printf("havannah round trip: board %d move %d the swap\n", g->n, g->nmoves);
+        fflush(stdout);
+        return 0;
+    }
+    *marks += hv_can_swap(g);
+    return 1;
+}
+
+/* the whole game sent: every move's text played again from the same start, the two readers in turn */
+static int sent_whole(const hvgame *g)
+{
+    static hvgame again;
+    hv_new(&again, g->n, g->swap);
+    int n = history_of(g, -1, NULL, 0), ok = n == g->nmoves;
+    for (int i = 0; i < n && ok; i++) {
+        char t[64] = "";
+        int played;
+        history_of(g, i, t, sizeof t);
+        ok = trip(&again, i % 2, t, &played);
+    }
+    return ok && same(&again, g);
+}
+
+/* a game of the variant from the start on G, to its end: the swap as move 2 if `swap`, else each move the (seed) mod
+ * the legal cells and the swap; at every position every move by both readers, at the end the whole game sent */
+static int round_trip(int variant, int swap, unsigned seed, int *positions, int *marks)
+{
+    int ok = 1;
+    hv_new(&G, side_of(variant), variant >= 2);
+    while (ok && G.winner < 0) {
+        int legal[HV_SQ], k = 0, can = hv_can_swap(&G);
+        ok = every_move(&G, marks);
+        (*positions)++;
+        for (int c = 0; c < HV_SQ; c++)
+            if (hv_legal(&G, c)) legal[k++] = c;
+        seed = seed * 1103515245u + 12345u;
+        int pick = swap && can ? k : (k + can ? (int)((seed >> 8) % (unsigned)(k + can)) : -1);
+        ok = ok && pick >= 0 && (pick == k ? hv_swap(&G) : hv_play(&G, legal[pick]));
+    }
+    ok = ok && every_move(&G, marks) && sent_whole(&G);
+    (*positions)++;
+    return ok;
+}
+
+/* the notation's round trip on every variant; the swap at move 2 only; the readers' lenient forms */
+static void notation(void)
+{
+    char t[8] = "x";
+    int played;
+    for (int v = 0; v < 4; v++) {
+        int positions = 0, marks = 0, games = 0, swapped = 0, ok = 1;
+        for (unsigned k = 0; k < 2 && ok; k++, games++) {
+            ok = round_trip(v, v >= 2 && !k, 77u + 13u * k + 101u * (unsigned)v, &positions, &marks);
+            swapped += G.nmoves > 1 && G.move[1] == HV_SWAP;
+        }
+        printf("havannah round trip, board %d%s: %d games sent whole (%d swapped), %d positions, %d moves read back\n",
+               side_of(v), v >= 2 ? " with the swap" : "", games, swapped, positions, marks);
+        CHECK(ok && games == 2 && positions > 2 * 10 && (v < 2 ? !swapped : swapped >= 1));
+    }
+
+    /* history(): the count alone; nothing written for a move that is not there */
+    fresh(6, 1, "f6 swap a6");
+    CHECK(history_of(&G, -1, NULL, 0) == 3 && history_of(&G, 3, t, sizeof t) == 3 && t[0] == 'x');
+    CHECK(history_of(&G, 1, t, sizeof t) == 3 && !strcmp(t, "swap") && history_of(&G, 2, t, sizeof t) == 3 &&
+          !strcmp(t, "a6"));
+
+    /* the sent forms, by both readers: a cell, the swap as move 2, a cell of three characters */
+    hv_new(&G, 6, 1);
+    CHECK(trip(&G, 1, "f6", &played) && trip(&G, 0, "swap", &played) && trip(&G, 1, "a6", &played) && G.nmoves == 3);
+    hv_new(&G, 8, 1);
+    CHECK(trip(&G, 0, "h15", &played) && trip(&G, 1, "swap", &played) && trip(&G, 0, "o8", &played));
+
+    /* the readers' lenient forms: both take a row written with leading zeros ("f01", "f001"); script() reads two moves
+     * with or without a space between, leaves spaces around a move, and plays a move before failing on what follows
+     * it. None round-trips. */
+    hv_new(&G, 6, 1);
+    CHECK(not_taken(&G, "f01", 1) && not_taken(&G, "f001", 1) && not_taken(&G, "f1 ", 1) && not_taken(&G, " f1", 1));
+    CHECK(not_taken(&G, "f1 e2", 2) && not_taken(&G, "f1e2", 2) && not_taken(&G, "f1x", 1) &&
+          not_taken(&G, "f1 f1", 1) && not_taken(&G, "f1-", 1));
+    /* the swap as move 1, a cell off a 6-side board, not a move: refused, nothing played */
+    CHECK(not_taken(&G, "swap", 0) && not_taken(&G, "a1", 0) && not_taken(&G, "f0", 0) && not_taken(&G, "f0001", 0) &&
+          not_taken(&G, "l3", 0) && not_taken(&G, "k11", 0) && not_taken(&G, "F1", 0) && not_taken(&G, "f", 0) &&
+          not_taken(&G, "", 0) && not_taken(&G, "SWAP", 0) && not_taken(&G, "swa", 0) && not_taken(&G, "-f1", 0));
+    hv_script(&G, "f1");
+    CHECK(not_taken(&G, "swapx", 1) && not_taken(&G, "swap ", 1) && not_taken(&G, "swapf2", 2) &&
+          not_taken(&G, "swapswap", 1) && not_taken(&G, "f1", 0) && not_taken(&G, "f01", 0));
+    hv_script(&G, "swap");
+    CHECK(not_taken(&G, "swap", 0) && not_taken(&G, "f1", 0) && G.nmoves == 2);
+    hv_script(&G, "f6");
+    CHECK(not_taken(&G, "swap", 0) && G.nmoves == 3);
+    /* no swap at variants 0 and 1 */
+    for (int v = 0; v < 2; v++) {
+        hv_new(&G, side_of(v), 0);
+        CHECK(hv_script(&G, "f6") && not_taken(&G, "swap", 0) && not_taken(&G, "swapf1", 0) && G.nmoves == 1);
+    }
+    /* the game over: nothing read */
+    fresh(6, 0, "f1 a6 g1 a7 h1 a8 i1 a9 j1 b10 f2 a10 k1");
+    int none = G.winner == 0;
+    for (int c = 0; c < HV_SQ && none; c++) {
+        char s[8];
+        if (!hv_valid(6, c)) continue;
+        hv_name(c, s, sizeof s);
+        none = not_taken(&G, s, 0);
+    }
+    CHECK(none && not_taken(&G, "swap", 0));
+}
+
 int main(void)
 {
     /* ---- the board -------------------------------------------------------------------------------------------- */
@@ -187,6 +385,9 @@ int main(void)
     printf("random games: ivory %d, ebony %d, draws %d; rings %d, bridges %d, forks %d, several %d\n", wins[0], wins[1],
            wins[2], by[HV_RING], by[HV_BRIDGE], by[HV_FORK], by[3] + by[5] + by[6] + by[7]);
     CHECK(by[HV_RING] > 0 && by[HV_BRIDGE] > 0 && by[HV_FORK] > 0);
+
+    notation();
+
     printf("havannah: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

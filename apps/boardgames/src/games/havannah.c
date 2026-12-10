@@ -112,6 +112,14 @@ static int script(const char *s)
     return hv_script(&G, s);
 }
 
+/* the moves since the start in that notation, a cell ("f6") or "swap", as the bot writes them (hv_name):
+ * game.history */
+static int history(int i, char *move, int cap)
+{
+    if (move && i >= 0 && i < G.nmoves) hv_name(G.move[i], move, cap);
+    return G.nmoves;
+}
+
 /* the end waits for the winning stone to land and its shape to light up */
 static int busy(void) { return anim.on || (shine.on && (Sint32)(ui_ms() - shine.t0) < SHINE_MS); }
 /* a stone still landing, by the clock (not by the last frame drawn): a press or a key at a given time is taken or
@@ -555,6 +563,6 @@ static const game havannah_game = {
     .id = "havannah", .order = 102, .variants = 4, .variant_first = 1,   /* 6, 8, then the same with the swap */
     .thumb = thumb, .token = token, .start = start, .layout = layout, .draw = draw,
     .press = press, .motion = motion, .release = release, .undo = undo, .turn = turn, .status = status,
-    .script = script, .busy = busy, .fill = 1, .key = key,
+    .script = script, .busy = busy, .fill = 1, .key = key, .history = history,
 };
 REGISTER_GAME(havannah_game)
