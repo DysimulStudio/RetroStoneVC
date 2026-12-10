@@ -123,7 +123,7 @@ int tt_script(tt_game *g, const char *s)
             b = strtol(s, &end, 10);
             if (end == s) return 0;
         }
-        int cell = g->ultimate ? (int)(a - 1) * 9 + (int)(b - 1) : (int)a - 1;
+        int cell = a < 1 || a > 9 || b < 0 || b > 9 ? -1 : g->ultimate ? (int)(a - 1) * 9 + (int)(b - 1) : (int)a - 1;
         if (a < 1 || a > 9 || (g->ultimate && (b < 1 || b > 9)) || !tt_play(g, cell)) return 0;
     }
     return 1;
